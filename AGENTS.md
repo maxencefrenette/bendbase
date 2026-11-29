@@ -9,7 +9,7 @@ This codebase is in bend, which lets us prove correctness instead of using tests
 ## Invariants and project goals
 From most to least important:
 - Correctness of the tablebase must be formalized and proven using bend
-- `bend src/proof.bend` must run in under 10 seconds
+- `mise run check` must run in under 10 seconds
 - Generating tables must be at least as fast as syzygy
 - Random reads on tables must be at least as fast as syzygy
 - The generated tables must be as small as possible
