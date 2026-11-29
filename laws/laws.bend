@@ -103,13 +103,11 @@ law optimal_play:
   for has_move: {no_moves(moves(p)) == False{} : Bool}
   {value(p) == best_child(~q => flip(value(q)), moves(p)) : WDL}
 
-# One table covers one material class in both color assignments, at any clock.
-# The no-rights rule for four men applies only at the stored root.
-def Root(+material: Material.Class, p: Chess.Position) -> Type:
+# Four-man roots require no castling rights and no en passant target.
+def Root(+material: Material.Class, +p: Chess.Position) -> Type:
   match p:
-    case Chess.Pos{+board, white, rights, ep, _}:
-      {Material.class_of(board) == material : Material.Class} &
-      {Material.admissible(board, white) == True{} : Bool} &
+    case Chess.Pos{_, _, rights, ep, _}:
+      Playable(material, p) &
       {Nat.is_ne(Material.piece_count(material), 4n) ||
         (U32.is_eq(rights, 0) && U32.is_eq(ep, 64)) == True{} : Bool}
 

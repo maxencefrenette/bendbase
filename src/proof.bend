@@ -227,10 +227,10 @@ def batch(
         has_move => optimal(p, inv, below, has_move))
       (one, batch(~moves, ~score, ~exact, ~cutoff, ~stalemate, ~optimal, 1n+f, tail, rest))
 
-def root_invariant(+p: C.Position, root: Laws.Root(B.material(), p)) -> Move.Invariant(p):
+def playable_invariant(+p: C.Position, playable: Laws.Playable(B.material(), p)) -> Move.Invariant(p):
   match p:
     case C.Pos{+board, +w, _, _, _}:
-      (material, admissible, rights) = root
+      (material, admissible) = playable
       (B.from_class(board, material), K.and_right(
         Nat.is_eq(List.length(&2, C.Cell, board), 64n) &&
         Nat.is_eq(M.king_count(True{}, board), 1n) && Nat.is_eq(M.king_count(False{}, board), 1n) &&
@@ -248,9 +248,9 @@ def bare_kings_draw(
   ~stalemate: @p:C.Position -> {Bool.not(Laws.in_check(p)) && Laws.no_moves(moves(p)) == True{} : Bool} -> {score(p) == Laws.Draw{} : Laws.WDL},
   ~optimal: @p:C.Position -> Move.Invariant(p) -> {Nat.is_lt(C.clock(p), 100n) == True{} : Bool} -> {Laws.no_moves(moves(p)) == False{} : Bool} ->
     {score(p) == Laws.best_child(~q => Laws.flip(score(q)), moves(p)) : Laws.WDL},
-  +p: C.Position, root: Laws.Root(B.material(), p)) -> {score(p) == Laws.Draw{} : Laws.WDL}:
+  +p: C.Position, playable: Laws.Playable(B.material(), p)) -> {score(p) == Laws.Draw{} : Laws.WDL}:
   first(~score, p, batch(~moves, ~score, ~exact, ~cutoff, ~stalemate, ~optimal,
-                       Nat.sub(100n, C.clock(p)), [p], (root_invariant(p, root), {==}, Unit{})))
+                       Nat.sub(100n, C.clock(p)), [p], (playable_invariant(p, playable), {==}, Unit{})))
 
 def Laws.Table():
   Table.Table
@@ -285,7 +285,8 @@ def member_on(valid: @+board:C.Board -> Bool -> Bool, +board: C.Board, +w: Bool,
 def member_at(+p: C.Position, root: Laws.Root(B.material(), p)) -> {Table.belongs(M.admissible, p) == True{} : Bool}:
   match p:
     case C.Pos{+board, +white, +rights, +ep, +clock}:
-      (material, admissible, allowed) = root
+      (playable, _) = root
+      (material, admissible) = playable
       member_on(M.admissible, board, white, rights, ep, clock, material, admissible)
 
 def probe_member(+p: C.Position, root: Laws.Root(B.material(), p)) ->
@@ -309,10 +310,13 @@ def kvk_probe_correct(
   +p: C.Position, root: Laws.Root(B.material(), p)) -> {Laws.probe(Laws.generate(M.KvK{}), p) == Some{score(p)} : Maybe<Laws.WDL>}:
   match p:
     case C.Pos{+board, +white, +rights, +ep, +h}:
-      (+material, +admissible, allowed) = root
+      (playable, _) = root
+      (m, a) = playable
+      +material = {m : {M.class_of(board) == B.material() : M.Class}}
+      +admissible = {a : {M.admissible(board, white) == True{} : Bool}}
       +pos = {C.Pos{board, white, rights, ep, h} : C.Position}
-      probe_value(~score, pos, probe_member(pos, (material, admissible, {==})),
-                  bare_kings_draw(~moves, ~score, ~exact, ~cutoff, ~stalemate, ~optimal, pos, (material, admissible, allowed)))
+      probe_value(~score, pos, probe_member(pos, ((material, admissible), {==})),
+                  bare_kings_draw(~moves, ~score, ~exact, ~cutoff, ~stalemate, ~optimal, pos, (material, admissible)))
 
 def Laws.moves(p):
   E.moves_to(p, 64n)
@@ -404,7 +408,7 @@ def Laws.optimal_play(material, p, domain, below, live):
     case M.KvK{} C.Pos{+board, +white, +rights, +ep, +h}:
       (material_eq, valid) = domain
       +pos = {C.Pos{board, white, rights, ep, h} : C.Position}
-      optimal_kings(pos, root_invariant(pos, (material_eq, valid, {==})), live)
+      optimal_kings(pos, playable_invariant(pos, (material_eq, valid)), live)
 
 def Laws.tablebase_correct(material, p, root):
   match material:
