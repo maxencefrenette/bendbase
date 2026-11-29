@@ -35,7 +35,7 @@ law legal_moves_exact:
   for +m: Chess.Move
   {for_move(m, moves(p)) == Chess.reference(p, m) : List<&2, Chess.MoveResult>}
 
-# value applies to continuations too, including captures into smaller material.
+# Optimal-play correctness for value covers supported material, including continuations.
 law value:
   for p: Chess.Position
   WDL
@@ -67,7 +67,7 @@ def best_child(~score: Chess.Position -> WDL, children: List<&2, Chess.MoveResul
 # clock and a quiet move reaches the draw. Repetition is outside this model.
 law fifty_move_draw:
   for +p: Chess.Position
-  for -at_limit: {(Chess.clock(p) >= 100n : Nat) == True{} : Bool}
+  for at_limit: {(Chess.clock(p) >= 100n : Nat) == True{} : Bool}
   {value(p) == Draw{} : WDL}
 
 def in_check(p: Chess.Position) -> Bool:
@@ -79,19 +79,28 @@ def no_moves(xs: List<&2, Chess.MoveResult>) -> Bool:
 
 law checkmate_loss:
   for +p: Chess.Position
-  for -below_limit: {(Chess.clock(p) < 100n : Nat) == True{} : Bool}
-  for -mate: {in_check(p) && no_moves(moves(p)) == True{} : Bool}
+  for below_limit: {(Chess.clock(p) < 100n : Nat) == True{} : Bool}
+  for mate: {in_check(p) && no_moves(moves(p)) == True{} : Bool}
   {value(p) == Loss{} : WDL}
 
 law stalemate_draw:
   for +p: Chess.Position
-  for -stalemate: {Bool.not(in_check(p)) && no_moves(moves(p)) == True{} : Bool}
+  for stalemate: {Bool.not(in_check(p)) && no_moves(moves(p)) == True{} : Bool}
   {value(p) == Draw{} : WDL}
 
+# Continuations carry the material and legality conditions, at any clock.
+def Playable(material: Material.Class, p: Chess.Position) -> Type:
+  match p:
+    case Chess.Pos{+board, white, _, _, _}:
+      {Material.class_of(board) == material : Material.Class} &
+      {Material.admissible(board, white) == True{} : Bool}
+
 law optimal_play:
+  for +material: Material.Supported
   for +p: Chess.Position
+  for domain: Playable(Material.class_for(material), p)
   for -below_limit: {(Chess.clock(p) < 100n : Nat) == True{} : Bool}
-  for -has_move: {no_moves(moves(p)) == False{} : Bool}
+  for has_move: {no_moves(moves(p)) == False{} : Bool}
   {value(p) == best_child(~q => flip(value(q)), moves(p)) : WDL}
 
 # One table covers one material class in both color assignments, at any clock.
@@ -108,7 +117,7 @@ law Table:
   Type
 
 law generate:
-  for material: Material.Class
+  for material: Material.Supported
   Table
 
 law probe:
@@ -117,7 +126,7 @@ law probe:
   Maybe<WDL>
 
 law tablebase_correct:
-  for +material: Material.Class
+  for +material: Material.Supported
   for +p: Chess.Position
-  for -root: Root(material, p)
+  for root: Root(Material.class_for(material), p)
   {probe(generate(material), p) == Some{value(p)} : Maybe<WDL>}

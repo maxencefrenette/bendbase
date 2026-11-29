@@ -233,20 +233,23 @@ def accept(ok: Bool, result: MoveResult) -> List<&2, MoveResult>:
     case False{}: []
 
 # The specification of one candidate move is either [] or its unique child.
+def permitted(+board: Board, +w: Bool, rights: U32, ep: U32, +a: U32, +b: U32, +promo: U32, color: Bool, +k: KindOfMan) -> Bool:
+  Bool.not(Bool.xor(w, color)) && target_ok(w, at(board, b)) && geometry(board, rights, w, ep, a, b, promo, k) &&
+    king_safe(64n, after_piece(board, w, k, a, b, promo), w)
+
+def result(+board: Board, +w: Bool, +rights: U32, h: Nat, +a: U32, +b: U32, +promo: U32, +k: KindOfMan) -> MoveResult:
+  +zero = is_pawn(k) || Bool.not(vacant(at(board, b)))
+  next_ep = choose(is_pawn(k) && advance(w, a, b, 2), ((a + b) / 2 : U32), 64)
+  king_bits = choose(is_king(k), choose(w, 3, 12), 0)
+  lost = (king_bits .|. rook_bit(a) .|. rook_bit(b) : U32)
+  next = {Pos{after_piece(board, w, k, a, b, promo), Bool.not(w), U32.and(rights, U32.not(lost)), next_ep, next_clock(h, zero)} : Position}
+  Played{Step{a, b, promo}, next, zero}
+
 def candidate(+board: Board, +w: Bool, +rights: U32, ep: U32, h: Nat, +a: U32, +b: U32, +promo: U32, c: Cell) -> List<&2, MoveResult>:
   match c:
     case Vacant{}: []
     case Man{color, +k}:
-      +after = after_piece(board, w, k, a, b, promo)
-      ok = Bool.not(Bool.xor(w, color)) &&
-        target_ok(w, at(board, b)) && geometry(board, rights, w, ep, a, b, promo, k) &&
-        king_safe(64n, after, w)
-      +zero = is_pawn(k) || Bool.not(vacant(at(board, b)))
-      next_ep = choose(is_pawn(k) && advance(w, a, b, 2), ((a + b) / 2 : U32), 64)
-      king_bits = choose(is_king(k), choose(w, 3, 12), 0)
-      lost = (king_bits .|. rook_bit(a) .|. rook_bit(b) : U32)
-      next = {Pos{after, Bool.not(w), U32.and(rights, U32.not(lost)), next_ep, next_clock(h, zero)} : Position}
-      accept(ok, Played{Step{a, b, promo}, next, zero})
+      accept(permitted(board, w, rights, ep, a, b, promo, color, k), result(board, w, rights, h, a, b, promo, k))
 
 def on_board(ok: Bool, +board: Board, w: Bool, rights: U32, ep: U32, h: Nat, +a: U32, b: U32, promo: U32) -> List<&2, MoveResult>:
   match ok:

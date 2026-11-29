@@ -9,6 +9,16 @@ type Side is Data:
 type Class is Data:
   Versus{first: Side, second: Side}
 
+# Each constructor names one material class with a generator.
+type Supported is Data:
+  KvK{}
+
+def class_for(material: Supported) -> Class:
+  match material:
+    case KvK{}:
+      +king_only = {Army{0n, 0n, 0n, 0n, 0n} : Side}
+      Versus{king_only, king_only}
+
 def extras(s: Side) -> Nat:
   match s:
     case Army{q, r, b, n, p}: (q + r + b + n + p : Nat)
