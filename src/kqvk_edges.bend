@@ -1,0 +1,79 @@
+import Base
+import ../laws/move_rules.bend as C
+import ../laws/laws.bend as L
+import ./move_exact.bend as E
+import ./kqvk_index.bend as I
+import ./kqvk_graph.bend as G
+import ./kqvk_value.bend as V
+import ./kqvk_move.bend as M
+
+# Quiet successors with canonical flags need only their table index.
+# A queen capture is independent of depth. Other positions keep the
+# exact child so indexing cannot change a result.
+type Edge is Data:
+  Indexed{key: U32}
+  Fixed{value: L.WDL}
+  Other{child: C.Position, zero: Bool}
+
+def quiet(+q: C.Position, +k: U32, eq: Maybe<&2, {G.clocked(q, 0n) == I.position(k, 0n) : C.Position}>) -> Edge:
+  match eq:
+    case Some{_}: Indexed{k}
+    case None{}: Other{q, False{}}
+
+def capture(+q: C.Position, live: Bool) -> Edge:
+  match live:
+    case True{}: Other{q, True{}}
+    case False{}: Fixed{V.terminal(G.clocked(q, 0n))}
+
+def edge(r: C.MoveResult) -> Edge:
+  match r:
+    case C.Played{_, +q, True{}}: capture(q, M.active(G.clocked(q, 0n)))
+    case C.Played{_, +q, False{}}:
+      +k = I.key(q)
+      quiet(q, k, I.same(G.clocked(q, 0n), I.position(k, 0n)))
+
+def edges(xs: E.Rows) -> List<&2, Edge>:
+  match xs:
+    case Nil{}: []
+    case r <> rest: edge(r) <> edges(rest)
+
+def active_clock(+p: C.Position, +h: Nat) -> {M.active(G.clocked(p, h)) == M.active(p) : Bool}:
+  match p:
+    case C.Pos{_, _, _, _, _}: {==}
+
+def at_key(+k: U32, +h: Nat) -> {G.clocked(I.position(k, 0n), h) == I.position(k, h) : C.Position}:
+  match k:
+    case U32{bits}: {==}
+
+def meaning(+f: Nat, +h: Nat, e: Edge) -> L.WDL:
+  match e:
+    case Fixed{v}: v
+    case Indexed{k}: V.at_depth(f, I.position(k, 1n+h))
+    case Other{q, zero}: V.at_depth(f, G.clocked(q, C.next_clock(h, zero)))
+
+def quiet_correct(+f: Nat, +h: Nat, +q: C.Position, +k: U32, +eq: Maybe<&2, {G.clocked(q, 0n) == I.position(k, 0n) : C.Position}>) ->
+    {meaning(f, h, quiet(q, k, eq)) == V.at_depth(f, G.clocked(q, 1n+h)) : L.WDL}:
+  match eq:
+    case None{}: {==}
+    case Some{e}:
+      %G.clock_twice(q, 0n, 1n+h) : {V.at_depth(f, I.position(k, 1n+h)) == V.at_depth(f, _) : L.WDL}
+      %Equal.sym(C.Position, G.clocked(q, 0n), I.position(k, 0n), e) :
+        {V.at_depth(f, I.position(k, 1n+h)) == V.at_depth(f, G.clocked(_, 1n+h)) : L.WDL}
+      Equal.cong(C.Position, L.WDL, p => V.at_depth(f, p), I.position(k, 1n+h), G.clocked(I.position(k, 0n), 1n+h),
+        Equal.sym(C.Position, G.clocked(I.position(k, 0n), 1n+h), I.position(k, 1n+h), at_key(k, 1n+h)))
+
+def capture_correct(+f: Nat, +h: Nat, +q: C.Position, +on: Bool, e: {M.active(G.clocked(q, 0n)) == on : Bool}) ->
+    {meaning(f, h, capture(q, on)) == V.at_depth(f, G.clocked(q, 0n)) : L.WDL}:
+  match on:
+    case True{}: {==}
+    case False{}:
+      +p = G.clocked(q, 0n)
+      Equal.sym(L.WDL, V.at_depth(f, p), V.terminal(p), V.inactive(f, p, V.no_queen(p, e)))
+
+def edge_correct(+f: Nat, +h: Nat, +r: C.MoveResult) ->
+    {meaning(f, h, edge(r)) == V.at_depth(f, L.child(G.advance(h, r))) : L.WDL}:
+  match r:
+    case C.Played{_, +q, True{}}: capture_correct(f, h, q, M.active(G.clocked(q, 0n)), {==})
+    case C.Played{_, +q, False{}}:
+      +k = I.key(q)
+      quiet_correct(f, h, q, k, I.same(G.clocked(q, 0n), I.position(k, 0n)))

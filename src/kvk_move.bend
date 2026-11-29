@@ -76,10 +76,10 @@ def blocked(+x: Bool, y: Bool, z: Bool, t: Bool) -> {x && False{} && y && z && t
     case True{}: {==}
     case False{}: {==}
 
-def no_castle(+board: C.Board, +rights: U32, +w: Bool, +a: U32, +b: U32, bare: B.Bare(board)) ->
+def castle_without_rook(+board: C.Board, +rights: U32, +w: Bool, +a: U32, +b: U32, absent: {C.owns(~C.is_rook, w, C.at(board, C.castle_rook(a, b))) == False{} : Bool}) ->
     {C.castle(board, rights, w, a, b) == False{} : Bool}:
   +r = C.castle_rook(a, b)
-  %Equal.sym(Bool, C.owns(~C.is_rook, w, C.at(board, r)), False{}, no_rook(w, C.at(board, r), B.lookup(board, U32.to_nat(r), bare))) :
+  %Equal.sym(Bool, C.owns(~C.is_rook, w, C.at(board, r)), False{}, absent) :
     {U32.is_eq(a, C.choose(w, 4, 60)) && U32.is_eq(C.rank(a), C.rank(b)) &&
      U32.is_eq(C.delta(C.file(a), C.file(b)), 2) && C.has_right(rights, r) && _ &&
      C.clear(board, 0, a, r) && Bool.not(C.attacked(board, 64n, Bool.not(w), a)) &&
@@ -88,6 +88,11 @@ def no_castle(+board: C.Board, +rights: U32, +w: Bool, +a: U32, +b: U32, bare: B
           U32.is_eq(C.delta(C.file(a), C.file(b)), 2) && C.has_right(rights, r),
           C.clear(board, 0, a, r), Bool.not(C.attacked(board, 64n, Bool.not(w), a)),
           Bool.not(C.attacked(board, 64n, Bool.not(w), ((a + b) / 2 : U32))))
+
+def no_castle(+board: C.Board, +rights: U32, +w: Bool, +a: U32, +b: U32, bare: B.Bare(board)) ->
+    {C.castle(board, rights, w, a, b) == False{} : Bool}:
+  +r = C.castle_rook(a, b)
+  castle_without_rook(board, rights, w, a, b, no_rook(w, C.at(board, r), B.lookup(board, U32.to_nat(r), bare)))
 
 def only_step(+step: Bool, +castle: Bool, ok: {step || castle == True{} : Bool},
               no: {castle == False{} : Bool}) -> {step == True{} : Bool}:
@@ -147,7 +152,8 @@ def accepted(-Claim: List<&2, C.MoveResult> -> Type,
 def occupied(-Claim: List<&2, C.MoveResult> -> Type,
              +board: C.Board, +w: Bool, +rights: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +z: U32,
              +color: Bool, +k: C.KindOfMan, empty: Claim([]),
-             on_move: {C.target_ok(w, C.at(board, b)) == True{} : Bool} ->
+             on_move: {Bool.not(Bool.xor(w, color)) == True{} : Bool} ->
+                      {C.target_ok(w, C.at(board, b)) == True{} : Bool} ->
                       {C.geometry(board, rights, w, ep, a, b, z, k) == True{} : Bool} ->
                       {C.king_safe(64n, C.after_piece(board, w, k, a, b, z), w) == True{} : Bool} ->
                       Claim([C.result(board, w, rights, h, a, b, z, k)])) ->
@@ -157,7 +163,8 @@ def occupied(-Claim: List<&2, C.MoveResult> -> Type,
   +geometry = C.geometry(board, rights, w, ep, a, b, z, k)
   +safe = C.king_safe(64n, C.after_piece(board, w, k, a, b, z), w)
   accepted(Claim, C.result(board, w, rights, h, a, b, z, k), turn && target && geometry && safe, empty,
-    +ok => on_move(K.and_right(turn, target, K.and_left(turn && target, geometry, K.and_left(turn && target && geometry, safe, ok))),
+    +ok => on_move(K.and_left(turn, target, K.and_left(turn && target, geometry, K.and_left(turn && target && geometry, safe, ok))),
+                   K.and_right(turn, target, K.and_left(turn && target, geometry, K.and_left(turn && target && geometry, safe, ok))),
                    K.and_right(turn && target, geometry, K.and_left(turn && target && geometry, safe, ok)),
                    K.and_right(turn && target && geometry, safe, ok)))
 
@@ -201,7 +208,7 @@ def king_result_good(+board: C.Board, +w: Bool, +rights: U32, +ep: U32, +h: Nat,
 def king_candidate(+board: C.Board, +w: Bool, +rights: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +promo: U32,
                    +color: Bool, bare: B.Bare(board)) -> GoodList(h, C.candidate(board, w, rights, ep, h, a, b, promo, C.Man{color, C.King{}})):
   occupied(xs => GoodList(h, xs), board, w, rights, ep, h, a, b, promo, color, C.King{}, Unit{},
-           target => geometry => safe => (king_result_good(board, w, rights, ep, h, a, b, promo, bare, target, geometry, safe), Unit{}))
+           _ => target => geometry => safe => (king_result_good(board, w, rights, ep, h, a, b, promo, bare, target, geometry, safe), Unit{}))
 
 def candidate_good(+board: C.Board, +w: Bool, +rights: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +promo: U32,
                    +c: C.Cell, bare: B.Bare(board), piece: B.BareCell(c)) ->

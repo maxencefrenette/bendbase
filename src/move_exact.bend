@@ -150,7 +150,7 @@ def candidate_rows(+board: C.Board, +w: Bool, +rights: U32, +ep: U32, +h: Nat, +
     case C.Vacant{}: Unit{}
     case C.Man{+color, +k}:
       M.occupied(xs => ValidRows(C.Step{a, b, z}, xs), board, w, rights, ep, h, a, b, z, color, k, Unit{},
-        target => geometry => safe => ({==}, geometry_bound(board, rights, w, ep, a, b, z, k, geometry), Unit{}))
+        _ => target => geometry => safe => ({==}, geometry_bound(board, rights, w, ep, a, b, z, k, geometry), Unit{}))
 
 def board_rows(+ok: Bool, +board: C.Board, +w: Bool, +rights: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +z: U32) ->
     ValidRows(C.Step{a, b, z}, C.on_board(ok, board, w, rights, ep, h, a, b, z)):

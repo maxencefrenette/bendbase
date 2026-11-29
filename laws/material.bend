@@ -12,12 +12,14 @@ type Class is Data:
 # Each constructor names one material class with a generator.
 type Supported is Data:
   KvK{}
+  KQvK{}
 
 def class_for(material: Supported) -> Class:
   match material:
     case KvK{}:
       +king_only = {Army{0n, 0n, 0n, 0n, 0n} : Side}
       Versus{king_only, king_only}
+    case KQvK{}: Versus{Army{1n, 0n, 0n, 0n, 0n}, Army{0n, 0n, 0n, 0n, 0n}}
 
 def extras(s: Side) -> Nat:
   match s:

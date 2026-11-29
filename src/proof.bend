@@ -1,5 +1,4 @@
-# Every valuation satisfying the existing chess and WDL laws assigns Draw
-# to every KvK root. kvk_probe_correct applies this result to the table.
+# Link the material-specific generators and prove the common WDL laws.
 import Base
 import ../laws/move_rules.bend as C
 import ../laws/laws.bend as Laws
@@ -9,6 +8,12 @@ import ./bare_board.bend as B
 import ./kvk_move.bend as Move
 import ./move_exact.bend as E
 import ./king_safety.bend as K
+import ./kqvk_material.bend as Queen
+import ./kqvk_move.bend as QM
+import ./kqvk_value.bend as V
+import ./kqvk_table.bend as QT
+import ./kqvk_layers.bend as Layers
+import ./kqvk_moves_fast.bend as Fast
 
 # Removing an initial segment of the caller's move list preserves the
 # reference guarantees for all matching entries in the remaining segment.
@@ -252,12 +257,20 @@ def bare_kings_draw(
   first(~score, p, batch(~moves, ~score, ~exact, ~cutoff, ~stalemate, ~optimal,
                        Nat.sub(100n, C.clock(p)), [p], (playable_invariant(p, playable), {==}, Unit{})))
 
+type Tablebase is Data:
+  Kings{table: Table.Table}
+  QueenEndgame{table: Layers.Table}
+
 def Laws.Table():
-  Table.Table
+  Tablebase
+
+def build(queen: @+h:Nat -> Layers.Table, material: M.Supported) -> Tablebase:
+  match material:
+    case M.KvK{}: Kings{Table.generate()}
+    case M.KQvK{}: QueenEndgame{queen(0n)}
 
 def Laws.generate(material):
-  match material:
-    case M.KvK{}: Table.generate()
+  build(Layers.generate(20n, 100n), material)
 
 def as_wdl(a: Table.Answer) -> Maybe<Laws.WDL>:
   match a:
@@ -265,7 +278,9 @@ def as_wdl(a: Table.Answer) -> Maybe<Laws.WDL>:
     case Table.Outside{}: None{}
 
 def Laws.probe(t, p):
-  as_wdl(Table.probe(t, p))
+  match t:
+    case Kings{table}: as_wdl(Table.probe(table, p))
+    case QueenEndgame{table}: QT.probe(table, p)
 
 def covered(+c: M.Class, eq: {c == B.material() : M.Class}) -> {Table.covers(c) == True{} : Bool}:
   %Equal.sym(M.Class, c, B.material(), eq) : {Table.covers(_) == True{} : Bool}
@@ -319,46 +334,58 @@ def kvk_probe_correct(
                   bare_kings_draw(~moves, ~score, ~exact, ~cutoff, ~stalemate, ~optimal, pos, (material, admissible)))
 
 def Laws.moves(p):
-  E.moves_to(p, 64n)
-
-def terminal_value(below: Bool, mate: Bool) -> Laws.WDL:
-  match below mate:
-    case True{} True{}: Laws.Loss{}
-    case _ _: Laws.Draw{}
-
-def evaluate_terminal(+p: C.Position) -> Laws.WDL:
-  terminal_value(Nat.is_lt(C.clock(p), 100n), Laws.in_check(p) && Laws.no_moves(Laws.moves(p)))
+  V.moves(p)
 
 def Laws.value(p):
-  evaluate_terminal(p)
+  V.value(p)
 
 def cutoff_value(+c: Cmp, mate: Bool, limit: {Cmp.is_ge(c) == True{} : Bool}) ->
-    {terminal_value(Cmp.is_lt(c), mate) == Laws.Draw{} : Laws.WDL}:
+    {V.terminal_value(Cmp.is_lt(c), mate) == Laws.Draw{} : Laws.WDL}:
   match c:
-    case LT{}: Empty.absurd({terminal_value(True{}, mate) == Laws.Draw{} : Laws.WDL}, Move.absurd_bool(limit))
+    case LT{}: Empty.absurd({V.terminal_value(True{}, mate) == Laws.Draw{} : Laws.WDL}, Move.absurd_bool(limit))
     case EQ{}: {==}
     case GT{}: {==}
 
+def no_budget(+limit: Nat, +h: Nat, reached: {Nat.is_ge(h, limit) == True{} : Bool}) ->
+    {Nat.sub(limit, h) == 0n : Nat}:
+  match limit h:
+    case 0n 0n: {==}
+    case 0n 1n+p: {==}
+    case 1n++l 0n: Empty.absurd({Nat.sub(1n+l, 0n) == 0n : Nat}, Move.absurd_bool(reached))
+    case 1n++l 1n++p: no_budget(l, p, reached)
+
+def cutoff(+p: C.Position, +limit: {Nat.is_ge(C.clock(p), 100n) == True{} : Bool}) -> {Laws.value(p) == Laws.Draw{} : Laws.WDL}:
+  Equal.trans(Laws.WDL, V.value(p), V.terminal(p), Laws.Draw{},
+    V.at_cutoff(p, no_budget(100n, C.clock(p), limit)),
+    cutoff_value(Nat.cmp(C.clock(p), 100n), Laws.in_check(p) && Laws.no_moves(Laws.moves(p)), limit))
+
 def Laws.fifty_move_draw(p, limit):
-  cutoff_value(Nat.cmp(C.clock(p), 100n), Laws.in_check(p) && Laws.no_moves(Laws.moves(p)), limit)
+  cutoff(p, limit)
 
 def mate_value(+below: Bool, +mate: Bool, under: {below == True{} : Bool}, checkmate: {mate == True{} : Bool}) ->
-    {terminal_value(below, mate) == Laws.Loss{} : Laws.WDL}:
-  %Equal.sym(Bool, below, True{}, under) : {terminal_value(_, mate) == Laws.Loss{} : Laws.WDL}
-  %Equal.sym(Bool, mate, True{}, checkmate) : {terminal_value(True{}, _) == Laws.Loss{} : Laws.WDL}
+    {V.terminal_value(below, mate) == Laws.Loss{} : Laws.WDL}:
+  %Equal.sym(Bool, below, True{}, under) : {V.terminal_value(_, mate) == Laws.Loss{} : Laws.WDL}
+  %Equal.sym(Bool, mate, True{}, checkmate) : {V.terminal_value(True{}, _) == Laws.Loss{} : Laws.WDL}
   {==}
 
-def Laws.checkmate_loss(p, under, mate):
-  mate_value(Nat.is_lt(C.clock(p), 100n), Laws.in_check(p) && Laws.no_moves(Laws.moves(p)), under, mate)
+def checkmate(+p: C.Position, under: {Nat.is_lt(C.clock(p), 100n) == True{} : Bool},
+              +mate: {Laws.in_check(p) && Laws.no_moves(Laws.moves(p)) == True{} : Bool}) -> {Laws.value(p) == Laws.Loss{} : Laws.WDL}:
+  empty = K.and_right(Laws.in_check(p), Laws.no_moves(Laws.moves(p)), mate)
+  stopped = V.empty_live(QM.active(p), Laws.no_moves(Laws.moves(p)), empty)
+  Equal.trans(Laws.WDL, V.value(p), V.terminal(p), Laws.Loss{}, V.inactive(Nat.sub(100n, C.clock(p)), p, stopped),
+    mate_value(Nat.is_lt(C.clock(p), 100n), Laws.in_check(p) && Laws.no_moves(Laws.moves(p)), under, mate))
 
-def no_mate(below: Bool) -> {terminal_value(below, False{}) == Laws.Draw{} : Laws.WDL}:
+def Laws.checkmate_loss(p, under, mate):
+  checkmate(p, under, mate)
+
+def no_mate(below: Bool) -> {V.terminal_value(below, False{}) == Laws.Draw{} : Laws.WDL}:
   match below:
     case True{}: {==}
     case False{}: {==}
 
 def safe_value(+below: Bool, +check: Bool, +empty: Bool, safe: {check == False{} : Bool}) ->
-    {terminal_value(below, check && empty) == Laws.Draw{} : Laws.WDL}:
-  %Equal.sym(Bool, check, False{}, safe) : {terminal_value(below, _ && empty) == Laws.Draw{} : Laws.WDL}
+    {V.terminal_value(below, check && empty) == Laws.Draw{} : Laws.WDL}:
+  %Equal.sym(Bool, check, False{}, safe) : {V.terminal_value(below, _ && empty) == Laws.Draw{} : Laws.WDL}
   no_mate(below)
 
 def unchecked(+check: Bool, +empty: Bool, stale: {Bool.not(check) && empty == True{} : Bool}) ->
@@ -367,12 +394,19 @@ def unchecked(+check: Bool, +empty: Bool, stale: {Bool.not(check) && empty == Tr
     case False{}: {==}
     case True{}: Equal.sym(Bool, False{}, True{}, stale)
 
-def Laws.stalemate_draw(p, stale):
+def stalemate_value(+p: C.Position, +stale: {Bool.not(Laws.in_check(p)) && Laws.no_moves(Laws.moves(p)) == True{} : Bool}) -> {Laws.value(p) == Laws.Draw{} : Laws.WDL}:
   +empty = Laws.no_moves(Laws.moves(p))
-  safe_value(Nat.is_lt(C.clock(p), 100n), Laws.in_check(p), empty, unchecked(Laws.in_check(p), empty, stale))
+  stopped = V.empty_live(QM.active(p), empty, K.and_right(Bool.not(Laws.in_check(p)), empty, stale))
+  Equal.trans(Laws.WDL, V.value(p), V.terminal(p), Laws.Draw{}, V.inactive(Nat.sub(100n, C.clock(p)), p, stopped),
+    safe_value(Nat.is_lt(C.clock(p), 100n), Laws.in_check(p), empty, unchecked(Laws.in_check(p), empty, stale)))
 
-def invariant_value(+p: C.Position, inv: Move.Invariant(p)) -> {Laws.value(p) == Laws.Draw{} : Laws.WDL}:
-  safe_value(Nat.is_lt(C.clock(p), 100n), Laws.in_check(p), Laws.no_moves(Laws.moves(p)), no_check(p, inv))
+def Laws.stalemate_draw(p, stale):
+  stalemate_value(p, stale)
+
+def invariant_value(+p: C.Position, +inv: Move.Invariant(p)) -> {Laws.value(p) == Laws.Draw{} : Laws.WDL}:
+  inactive = V.no_queen(p, V.bare_inactive(p, inv))
+  Equal.trans(Laws.WDL, V.value(p), V.terminal(p), Laws.Draw{}, V.inactive(Nat.sub(100n, C.clock(p)), p, inactive),
+    safe_value(Nat.is_lt(C.clock(p), 100n), Laws.in_check(p), Laws.no_moves(Laws.moves(p)), no_check(p, inv)))
 
 def drawn_children(+h: Nat, +xs: List<&2, C.MoveResult>, good: Move.GoodList(h, xs)) ->
     Drawn(~Laws.value, positions(xs)):
@@ -393,7 +427,8 @@ def best_draw(+xs: List<&2, C.MoveResult>, drawn: Drawn(~Laws.value, positions(x
       folded(~Laws.value, tail, Laws.Draw{}, {==}, rest)
 
 def Laws.legal_moves_exact(p, m):
-  E.exact(p, m)
+  Equal.trans(E.Rows, Laws.for_move(m, Laws.moves(p)), Laws.for_move(m, E.moves_to(p, 64n)), C.reference(p, m),
+    Equal.cong(E.Rows, E.Rows, ms => Laws.for_move(m, ms), Laws.moves(p), E.moves_to(p, 64n), Fast.exact(p, 64n)), E.exact(p, m))
 
 def optimal_kings(+p: C.Position, +inv: Move.Invariant(p), live: {Laws.no_moves(Laws.moves(p)) == False{} : Bool}) ->
     {Laws.value(p) == Laws.best_child(~q => Laws.flip(Laws.value(q)), Laws.moves(p)) : Laws.WDL}:
@@ -403,16 +438,80 @@ def optimal_kings(+p: C.Position, +inv: Move.Invariant(p), live: {Laws.no_moves(
   Equal.sym(Laws.WDL, Laws.best_child(~q => Laws.flip(Laws.value(q)), Laws.moves(p)), Laws.Draw{},
             best_draw(Laws.moves(p), drawn_children(C.clock(p), Laws.moves(p), good), live))
 
+def next_exhausted(+l: Nat, +h: Nat, zero: {Nat.sub(l, h) == 0n : Nat}) ->
+    {Nat.sub(l, 1n+h) == 0n : Nat}:
+  match l h:
+    case 0n _: {==}
+    case 1n++n 0n: Empty.absurd({Nat.sub(1n+n, 1n+0n) == 0n : Nat}, succ_zero(n, zero))
+    case 1n++n 1n++p: next_exhausted(n, p, zero)
+
+def expired_child(+h: Nat, +r: C.MoveResult, step: QM.Step(h, r), next: {Nat.sub(100n, 1n+h) == 0n : Nat}) ->
+    {Laws.value(Laws.child(r)) == Laws.Draw{} : Laws.WDL}:
+  match step:
+    case Inr{inv}: invariant_value(Laws.child(r), inv)
+    case Inl{clock}:
+      +q = Laws.child(r)
+      zero = budget_at(q, h, 0n, clock, next)
+      Laws.fifty_move_draw(q, exhausted(100n, C.clock(q), zero))
+
+def expired_children(+h: Nat, +xs: E.Rows, all: QM.All(h, xs), +next: {Nat.sub(100n, 1n+h) == 0n : Nat}) ->
+    Drawn(~Laws.value, positions(xs)):
+  match xs:
+    case Nil{}: Unit{}
+    case +r <> +tail:
+      (step, rest) = all
+      (expired_child(h, r, step, next), expired_children(h, tail, rest, next))
+
+def queen_steps(+p: C.Position, domain: QM.Domain(p)) -> QM.All(C.clock(p), Laws.moves(p)):
+  %Equal.sym(E.Rows, Laws.moves(p), E.moves_to(p, 64n), Fast.exact(p, 64n)) : QM.All(C.clock(p), _)
+  QM.steps(p, 64n, domain)
+
+def queen_layer(+f: Nat, +p: C.Position, +eq: {Nat.sub(100n, C.clock(p)) == f : Nat}, domain: QM.Domain(p),
+                queen: {QM.active(p) == True{} : Bool}, +live: {Laws.no_moves(Laws.moves(p)) == False{} : Bool}) ->
+    {Laws.value(p) == Laws.best_child(~q => Laws.flip(Laws.value(q)), Laws.moves(p)) : Laws.WDL}:
+  match f:
+    case 0n:
+      +h = C.clock(p)
+      +xs = Laws.moves(p)
+      drawn = expired_children(h, xs, queen_steps(p, domain), next_exhausted(100n, h, eq))
+      Equal.trans(Laws.WDL, Laws.value(p), Laws.Draw{}, Laws.best_child(~q => Laws.flip(Laws.value(q)), xs),
+        Laws.fifty_move_draw(p, exhausted(100n, h, eq)),
+        Equal.sym(Laws.WDL, Laws.best_child(~q => Laws.flip(Laws.value(q)), xs), Laws.Draw{}, best_draw(xs, drawn, live)))
+    case 1n++n:
+      +h = C.clock(p)
+      next = Pair.snd({Nat.is_lt(h, 100n) == True{} : Bool}, {Nat.sub(100n, 1n+h) == n : Nat}, budget_step(100n, h, n, eq))
+      %Equal.sym(Nat, Nat.sub(100n, h), 1n+n, eq) :
+        {V.at_depth(_, p) == Laws.best_child(~q => Laws.flip(Laws.value(q)), Laws.moves(p)) : Laws.WDL}
+      Equal.trans(Laws.WDL, V.at_depth(1n+n, p), V.fold(n, Laws.moves(p), Laws.Loss{}),
+        Laws.best_child(~q => Laws.flip(Laws.value(q)), Laws.moves(p)),
+        V.at_live(p, n, V.has_moves(QM.active(p), Laws.no_moves(Laws.moves(p)), queen, live)),
+        V.best(n, h, Laws.moves(p), Laws.Loss{}, queen_steps(p, domain), next))
+
+def queen_present(+board: C.Board, pieces: Queen.Sides(board)) -> {Queen.has_queen(board) == True{} : Bool}:
+  (owner, one) = pieces
+  Queen.present(board, owner, one)
+
 def Laws.optimal_play(material, p, domain, below, live):
   match material p:
     case M.KvK{} C.Pos{+board, +white, +rights, +ep, +h}:
       (material_eq, valid) = domain
       +pos = {C.Pos{board, white, rights, ep, h} : C.Position}
       optimal_kings(pos, playable_invariant(pos, (material_eq, valid)), live)
+    case M.KQvK{} C.Pos{+board, +white, +rights, +ep, +h}:
+      (material_eq, _) = domain
+      +pieces = Queen.from_class(board, material_eq)
+      queen_layer(Nat.sub(100n, h), C.Pos{board, white, rights, ep, h}, {==}, pieces, queen_present(board, pieces), live)
 
-def Laws.tablebase_correct(material, p, root):
+def table_correct(queen: @+h:Nat -> Layers.Table, +material: M.Supported, +p: C.Position, root: Laws.Root(M.class_for(material), p),
+                  queen_correct: @+q:C.Position -> Laws.Root(M.class_for(M.KQvK{}), q) ->
+                    {QT.probe(queen(0n), q) == Some{V.value(q)} : Maybe<Laws.WDL>}) ->
+    {Laws.probe(build(queen, material), p) == Some{Laws.value(p)} : Maybe<Laws.WDL>}:
   match material:
     case M.KvK{}:
       kvk_probe_correct(~Laws.moves, ~Laws.value, ~q => m => Laws.legal_moves_exact(q, m),
                         ~q => lim => Laws.fifty_move_draw(q, lim), ~q => stale => Laws.stalemate_draw(q, stale),
                         ~q => inv => below => live => optimal_kings(q, inv, live), p, root)
+    case M.KQvK{}: queen_correct(p, root)
+
+def Laws.tablebase_correct(material, p, root):
+  table_correct(Layers.generate(20n, 100n), material, p, root, QT.correct)
