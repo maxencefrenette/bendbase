@@ -95,7 +95,7 @@ def attack_symmetric(+a: U32, +b: U32) -> {attacks(a, b) == attacks(b, a) : Bool
   {==}
 
 # An index into the very same countdown that Chess.king_safe and
-# Chess.attacked_from scan. None denotes square n-1; Some steps down.
+# Chess.attacked scan. None denotes square n-1; Some steps down.
 def Index(n: Nat) -> Data:
   match n:
     case 0n: Empty
@@ -139,7 +139,7 @@ def or_right(+a: Bool, +b: Bool, neither: {a || b == False{} : Bool}) -> {b == F
     case True{}: false_case(b, Equal.sym(Bool, True{}, False{}, neither))
 
 def clear_square(+board: Chess.Board, +w: Bool, +s: U32) -> Bool:
-  Bool.not(Chess.owns(~Chess.is_king, w, Chess.at(board, s))) || Bool.not(Chess.attacked(board, Bool.not(w), s))
+  Bool.not(Chess.owns(~Chess.is_king, w, Chess.at(board, s))) || Bool.not(Chess.attacked(board, 64n, Bool.not(w), s))
 
 def safe_at(+n: Nat, +i: Index(n), +board: Chess.Board, +w: Bool, safe: {Chess.king_safe(n, board, w) == True{} : Bool}) ->
     {clear_square(board, w, square(n, i)) == True{} : Bool}:
@@ -154,23 +154,23 @@ def safe_at(+n: Nat, +i: Index(n), +board: Chess.Board, +w: Bool, safe: {Chess.k
 def attacker_at(+board: Chess.Board, +w: Bool, +a: U32, b: U32) -> Bool:
   Chess.attacker(board, w, a, b, Chess.at(board, a))
 
-def no_attacker_at(+n: Nat, +i: Index(n), +board: Chess.Board, +w: Bool, +b: U32,
-                   safe: {Chess.attacked_from(n, board, w, b) == False{} : Bool}) ->
-    {attacker_at(board, w, square(n, i), b) == False{} : Bool}:
+def no_attacker_at(+n: Nat, +i: Index(n), +head: Chess.Cell, +tail: Chess.Board, +w: Bool, +b: U32,
+                   safe: {Chess.attacked(head <> tail, n, w, b) == False{} : Bool}) ->
+    {attacker_at(head <> tail, w, square(n, i), b) == False{} : Bool}:
   match n:
     case 0n:
       match i:
     case 1n++p:
       match i:
-        case None{}: or_left(attacker_at(board, w, U32.from_nat(p), b), Chess.attacked_from(p, board, w, b), safe)
-        case Some{j}: no_attacker_at(p, j, board, w, b, or_right(attacker_at(board, w, U32.from_nat(p), b), Chess.attacked_from(p, board, w, b), safe))
+        case None{}: or_left(attacker_at(head <> tail, w, U32.from_nat(p), b), Chess.attacked(head <> tail, p, w, b), safe)
+        case Some{j}: no_attacker_at(p, j, head, tail, w, b, or_right(attacker_at(head <> tail, w, U32.from_nat(p), b), Chess.attacked(head <> tail, p, w, b), safe))
 
 def no_attacker_on_board(+board: Chess.Board, +i: Index(64n), +w: Bool, +b: U32,
-                         safe: {Chess.attacked(board, w, b) == False{} : Bool}) ->
+                         safe: {Chess.attacked(board, 64n, w, b) == False{} : Bool}) ->
     {attacker_at(board, w, square(64n, i), b) == False{} : Bool}:
   match board:
     case Nil{}: {==}
-    case cell <> tail: no_attacker_at(64n, i, cell <> tail, w, b, safe)
+    case cell <> tail: no_attacker_at(64n, i, cell, tail, w, b, safe)
 
 def not_true(+b: Bool, neg: {Bool.not(b) == True{} : Bool}) -> {b == False{} : Bool}:
   match b:
@@ -179,16 +179,16 @@ def not_true(+b: Bool, neg: {Bool.not(b) == True{} : Bool}) -> {b == False{} : B
 
 def replace_king(+board: Chess.Board, +w: Bool, +b: U32, occupant: {Chess.at(board, b) == Chess.Man{w, Chess.King{}} : Chess.Cell},
                  clear: {clear_square(board, w, b) == True{} : Bool}) ->
-    {Bool.not(Chess.owns(~Chess.is_king, w, Chess.Man{w, Chess.King{}})) || Bool.not(Chess.attacked(board, Bool.not(w), b)) == True{} : Bool}:
-  %occupant : {Bool.not(Chess.owns(~Chess.is_king, w, _)) || Bool.not(Chess.attacked(board, Bool.not(w), b)) == True{} : Bool}
+    {Bool.not(Chess.owns(~Chess.is_king, w, Chess.Man{w, Chess.King{}})) || Bool.not(Chess.attacked(board, 64n, Bool.not(w), b)) == True{} : Bool}:
+  %occupant : {Bool.not(Chess.owns(~Chess.is_king, w, _)) || Bool.not(Chess.attacked(board, 64n, Bool.not(w), b)) == True{} : Bool}
   clear
 
 def king_clear(+board: Chess.Board, +w: Bool, +b: U32, occupant: {Chess.at(board, b) == Chess.Man{w, Chess.King{}} : Chess.Cell},
-               clear: {clear_square(board, w, b) == True{} : Bool}) -> {Chess.attacked(board, Bool.not(w), b) == False{} : Bool}:
+               clear: {clear_square(board, w, b) == True{} : Bool}) -> {Chess.attacked(board, 64n, Bool.not(w), b) == False{} : Bool}:
   match w:
-    case True{}: not_true(Chess.attacked(board, False{}, b),
+    case True{}: not_true(Chess.attacked(board, 64n, False{}, b),
       replace_king(board, True{}, b, occupant, clear))
-    case False{}: not_true(Chess.attacked(board, True{}, b),
+    case False{}: not_true(Chess.attacked(board, 64n, True{}, b),
       replace_king(board, False{}, b, occupant, clear))
 
 def king_attack_false(+board: Chess.Board, +w: Bool, +a: U32, +b: U32,
@@ -210,9 +210,9 @@ def king_attacks(+board: Chess.Board, +w: Bool, +a: U32, +b: U32) ->
     case False{}: {==}
 
 def safe_from_mover(+board: Chess.Board, +w: Bool, +b: U32,
-                    safe: {Chess.attacked(board, Bool.not(Bool.not(w)), b) == False{} : Bool}) ->
-    {Chess.attacked(board, w, b) == False{} : Bool}:
-  %double_not(w) : {Chess.attacked(board, _, b) == False{} : Bool}
+                    safe: {Chess.attacked(board, 64n, Bool.not(Bool.not(w)), b) == False{} : Bool}) ->
+    {Chess.attacked(board, 64n, w, b) == False{} : Bool}:
+  %double_not(w) : {Chess.attacked(board, 64n, _, b) == False{} : Bool}
   safe
 
 # The board reference requires the king of the side that just moved to be safe.

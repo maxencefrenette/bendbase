@@ -209,29 +209,29 @@ def or_false(+a: Bool, +b: Bool, p: {a == False{} : Bool}, q: {b == False{} : Bo
   %Equal.sym(Bool, a, False{}, p) : {_ || b == False{} : Bool}
   q
 
-def attacks_none(+n: Nat, scan: Indices(n, 64n), +board: C.Board, +w: Bool, +a: K.Index(64n),
-                 +mover: {C.at(board, K.square(64n, a)) == C.Man{w, C.King{}} : C.Cell},
-                 +bare: Bare(board), +safe: {C.king_safe(64n, board, Bool.not(w)) == True{} : Bool}) ->
-    {C.attacked_from(n, board, Bool.not(w), K.square(64n, a)) == False{} : Bool}:
+def attacks_none(+n: Nat, scan: Indices(n, 64n), +head: C.Cell, +cells: C.Board, +w: Bool, +a: K.Index(64n),
+                 +mover: {C.at(head <> cells, K.square(64n, a)) == C.Man{w, C.King{}} : C.Cell},
+                 +bare: Bare(head <> cells), +safe: {C.king_safe(64n, head <> cells, Bool.not(w)) == True{} : Bool}) ->
+    {C.attacked(head <> cells, n, Bool.not(w), K.square(64n, a)) == False{} : Bool}:
   match n:
     case 0n: {==}
     case 1n++p:
       (+b, eq, tail) = scan
-      %eq : {K.attacker_at(board, Bool.not(w), _, K.square(64n, a)) ||
-             C.attacked_from(p, board, Bool.not(w), K.square(64n, a)) == False{} : Bool}
-      or_false(K.attacker_at(board, Bool.not(w), K.square(64n, b), K.square(64n, a)),
-               C.attacked_from(p, board, Bool.not(w), K.square(64n, a)),
-               one_square(board, w, a, b, C.at(board, K.square(64n, b)), mover, {==},
-                          lookup(board, U32.to_nat(K.square(64n, b)), bare), safe),
-               attacks_none(p, tail, board, w, a, mover, bare, safe))
+      %eq : {K.attacker_at(head <> cells, Bool.not(w), _, K.square(64n, a)) ||
+             C.attacked(head <> cells, p, Bool.not(w), K.square(64n, a)) == False{} : Bool}
+      or_false(K.attacker_at(head <> cells, Bool.not(w), K.square(64n, b), K.square(64n, a)),
+               C.attacked(head <> cells, p, Bool.not(w), K.square(64n, a)),
+               one_square(head <> cells, w, a, b, C.at(head <> cells, K.square(64n, b)), mover, {==},
+                          lookup(head <> cells, U32.to_nat(K.square(64n, b)), bare), safe),
+               attacks_none(p, tail, head, cells, w, a, mover, bare, safe))
 
 def king_unattacked(+board: C.Board, +w: Bool, +a: K.Index(64n),
                     mover: {C.at(board, K.square(64n, a)) == C.Man{w, C.King{}} : C.Cell},
                     bare: Bare(board), safe: {C.king_safe(64n, board, Bool.not(w)) == True{} : Bool}) ->
-    {C.attacked(board, Bool.not(w), K.square(64n, a)) == False{} : Bool}:
+    {C.attacked(board, 64n, Bool.not(w), K.square(64n, a)) == False{} : Bool}:
   match board:
     case Nil{}: {==}
-    case cell <> tail: attacks_none(64n, indices(64n), cell <> tail, w, a, mover, bare, safe)
+    case cell <> tail: attacks_none(64n, indices(64n), cell, tail, w, a, mover, bare, safe)
 
 def not_false(+x: Bool, p: {x == False{} : Bool}) -> {Bool.not(x) == True{} : Bool}:
   %Equal.sym(Bool, x, False{}, p) : {Bool.not(_) == True{} : Bool}
@@ -240,15 +240,15 @@ def not_false(+x: Bool, p: {x == False{} : Bool}) -> {Bool.not(x) == True{} : Bo
 def square_by_color(+board: C.Board, +w: Bool, +a: K.Index(64n), +c: C.Cell,
                     occupant: {C.at(board, K.square(64n, a)) == c : C.Cell},
                     bare_cell: BareCell(c), bare: Bare(board), safe: {C.king_safe(64n, board, Bool.not(w)) == True{} : Bool}) ->
-    {Bool.not(C.owns(~C.is_king, w, c)) || Bool.not(C.attacked(board, Bool.not(w), K.square(64n, a))) == True{} : Bool}:
+    {Bool.not(C.owns(~C.is_king, w, c)) || Bool.not(C.attacked(board, 64n, Bool.not(w), K.square(64n, a))) == True{} : Bool}:
   match w c:
     case _ C.Vacant{}: {==}
     case False{} C.Man{True{}, k}: {==}
     case True{} C.Man{False{}, k}: {==}
     case True{} C.Man{True{}, C.King{}}:
-      not_false(C.attacked(board, False{}, K.square(64n, a)), king_unattacked(board, True{}, a, occupant, bare, safe))
+      not_false(C.attacked(board, 64n, False{}, K.square(64n, a)), king_unattacked(board, True{}, a, occupant, bare, safe))
     case False{} C.Man{False{}, C.King{}}:
-      not_false(C.attacked(board, True{}, K.square(64n, a)), king_unattacked(board, False{}, a, occupant, bare, safe))
+      not_false(C.attacked(board, 64n, True{}, K.square(64n, a)), king_unattacked(board, False{}, a, occupant, bare, safe))
     case _ C.Man{_, C.Pawn{}}:
       match bare_cell:
     case _ C.Man{_, C.Rook{}}:
@@ -265,7 +265,7 @@ def own_safe(+board: C.Board, +w: Bool, +a: K.Index(64n), +c: C.Cell,
              bare_cell: BareCell(c), bare: Bare(board), safe: {C.king_safe(64n, board, Bool.not(w)) == True{} : Bool}) ->
     {K.clear_square(board, w, K.square(64n, a)) == True{} : Bool}:
   %Equal.sym(C.Cell, C.at(board, K.square(64n, a)), c, occupant) :
-    {Bool.not(C.owns(~C.is_king, w, _)) || Bool.not(C.attacked(board, Bool.not(w), K.square(64n, a))) == True{} : Bool}
+    {Bool.not(C.owns(~C.is_king, w, _)) || Bool.not(C.attacked(board, 64n, Bool.not(w), K.square(64n, a))) == True{} : Bool}
   square_by_color(board, w, a, c, occupant, bare_cell, bare, safe)
 
 def both_true(+a: Bool, +b: Bool, p: {a == True{} : Bool}, q: {b == True{} : Bool}) -> {a && b == True{} : Bool}:

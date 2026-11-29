@@ -111,17 +111,13 @@ def attacker(+board: Board, who: Bool, a: U32, b: U32, c: Cell) -> Bool:
     case Vacant{}: False{}
     case Man{+w, k}: Bool.not(Bool.xor(w, who)) && attacks_from(board, w, k, a, b)
 
-def attacked_from(n: Nat, +board: Board, +who: Bool, +s: U32) -> Bool:
-  match n:
-    case 0n: False{}
-    case 1n++p:
+def attacked(+board: Board, n: Nat, +who: Bool, +s: U32) -> Bool:
+  match board n:
+    case Nil{} _: False{}
+    case _ 0n: False{}
+    case _ <> _ 1n++p:
       +a = U32.from_nat(p)
-      attacker(board, who, a, s, at(board, a)) || attacked_from(p, board, who, s)
-
-def attacked(board: Board, who: Bool, s: U32) -> Bool:
-  match board:
-    case Nil{}: False{}
-    case cell <> tail: attacked_from(64n, cell <> tail, who, s)
+      attacker(board, who, a, s, at(board, a)) || attacked(board, p, who, s)
 
 def owns(~kind: KindOfMan -> Bool, who: Bool, c: Cell) -> Bool:
   match c:
@@ -167,8 +163,8 @@ def castle(+board: Board, rights: U32, +w: Bool, +a: U32, +b: U32) -> Bool:
   +r = castle_rook(a, b)
   U32.is_eq(a, choose(w, 4, 60)) && U32.is_eq(rank(a), rank(b)) &&
     U32.is_eq(delta(file(a), file(b)), 2) && has_right(rights, r) && owns(~is_rook, w, at(board, r)) &&
-    clear(board, 0, a, r) && Bool.not(attacked(board, Bool.not(w), a)) &&
-    Bool.not(attacked(board, Bool.not(w), ((a + b) / 2 : U32)))
+    clear(board, 0, a, r) && Bool.not(attacked(board, 64n, Bool.not(w), a)) &&
+    Bool.not(attacked(board, 64n, Bool.not(w), ((a + b) / 2 : U32)))
 
 def geometry(+board: Board, rights: U32, +w: Bool, ep: U32, +a: U32, +b: U32, +promo: U32, k: KindOfMan) -> Bool:
   match k:
@@ -203,7 +199,7 @@ def king_safe(n: Nat, +board: Board, +w: Bool) -> Bool:
     case 0n: True{}
     case 1n++p:
       +s = U32.from_nat(p)
-      (Bool.not(owns(~is_king, w, at(board, s))) || Bool.not(attacked(board, Bool.not(w), s))) &&
+      (Bool.not(owns(~is_king, w, at(board, s))) || Bool.not(attacked(board, 64n, Bool.not(w), s))) &&
         king_safe(p, board, w)
 
 def same(a: Move, b: Move) -> Bool:
