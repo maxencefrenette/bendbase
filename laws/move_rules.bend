@@ -76,17 +76,11 @@ def at(board: Board, s: U32) -> Cell:
 def put(board: Board, s: U32, c: Cell) -> Board:
   List.set(&2, Cell, board, U32.to_nat(s), c)
 
-def clear_from(n: Nat, +board: Board, +a: U32, +b: U32) -> Bool:
-  match n:
-    case 0n: True{}
-    case 1n++p:
-      +s = U32.from_nat(p)
-      (Bool.not(between(a, b, s)) || vacant(at(board, s))) && clear_from(p, board, a, b)
-
-def clear(board: Board, a: U32, b: U32) -> Bool:
+def clear(board: Board, +s: U32, +a: U32, +b: U32) -> Bool:
   match board:
-    case Nil{}: clear_from(64n, [], a, b)
-    case c <> tail: clear_from(64n, c <> tail, a, b)
+    case Nil{}: True{}
+    case cell <> tail:
+      U32.is_ge(s, 64) || ((vacant(cell) || Bool.not(between(a, b, s))) && clear(tail, U32.inc(s), a, b))
 
 def choose(white: Bool, a: U32, b: U32) -> U32:
   match white:
@@ -100,15 +94,15 @@ def advance(+white: Bool, +a: U32, +b: U32, +n: U32) -> Bool:
 def attacks_from_slider(+board: Board, +a: U32, +b: U32) -> Bool:
   +x = delta(file(a), file(b))
   +y = delta(rank(a), rank(b))
-  U32.is_ne(a, b) && (U32.is_eq(x, 0) || U32.is_eq(y, 0) || U32.is_eq(x, y)) && clear(board, a, b)
+  U32.is_ne(a, b) && (U32.is_eq(x, 0) || U32.is_eq(y, 0) || U32.is_eq(x, y)) && clear(board, 0, a, b)
 
 # Attack geometry ignores pins. Pawn attacks are distinct from pawn pushes.
 def attacks_from(+board: Board, white: Bool, k: KindOfMan, +a: U32, +b: U32) -> Bool:
   match k:
     case Pawn{}: U32.is_eq(delta(file(a), file(b)), 1) && advance(white, a, b, 1)
     case Knight{}: U32.is_eq((delta(file(a), file(b)) * delta(rank(a), rank(b)) : U32), 2)
-    case Bishop{}: U32.is_ne(a, b) && U32.is_eq(delta(file(a), file(b)), delta(rank(a), rank(b))) && clear(board, a, b)
-    case Rook{}: U32.is_ne(a, b) && (U32.is_eq(file(a), file(b)) || U32.is_eq(rank(a), rank(b))) && clear(board, a, b)
+    case Bishop{}: U32.is_ne(a, b) && U32.is_eq(delta(file(a), file(b)), delta(rank(a), rank(b))) && clear(board, 0, a, b)
+    case Rook{}: U32.is_ne(a, b) && (U32.is_eq(file(a), file(b)) || U32.is_eq(rank(a), rank(b))) && clear(board, 0, a, b)
     case Queen{}: attacks_from_slider(board, a, b)
     case King{}: U32.is_eq(U32.max(delta(file(a), file(b)), delta(rank(a), rank(b))), 1)
 
@@ -145,7 +139,7 @@ def pawn_step(+board: Board, +w: Bool, ep: U32, +a: U32, +b: U32) -> Bool:
   +empty = vacant(at(board, b))
   (straight && empty &&
     (advance(w, a, b, 1) ||
-     (U32.is_eq(rank(a), choose(w, 1, 6)) && advance(w, a, b, 2) && clear(board, a, b)))) ||
+     (U32.is_eq(rank(a), choose(w, 1, 6)) && advance(w, a, b, 2) && clear(board, 0, a, b)))) ||
   (attacks_from(board, w, Pawn{}, a, b) &&
     (Bool.not(empty) || (U32.is_eq(b, ep) && U32.is_eq(rank(a), choose(w, 4, 3)) &&
      owns(~is_pawn, Bool.not(w), at(board, beside(a, b))))))
@@ -171,7 +165,7 @@ def castle(+board: Board, rights: U32, +w: Bool, +a: U32, +b: U32) -> Bool:
   +r = castle_rook(a, b)
   U32.is_eq(a, choose(w, 4, 60)) && U32.is_eq(rank(a), rank(b)) &&
     U32.is_eq(delta(file(a), file(b)), 2) && has_right(rights, r) && owns(~is_rook, w, at(board, r)) &&
-    clear(board, a, r) && Bool.not(attacked(board, Bool.not(w), a)) &&
+    clear(board, 0, a, r) && Bool.not(attacked(board, Bool.not(w), a)) &&
     Bool.not(attacked(board, Bool.not(w), ((a + b) / 2 : U32)))
 
 def geometry(+board: Board, rights: U32, +w: Bool, ep: U32, +a: U32, +b: U32, +promo: U32, k: KindOfMan) -> Bool:

@@ -82,11 +82,11 @@ def no_castle(+board: C.Board, +rights: U32, +w: Bool, +a: U32, +b: U32, bare: B
   %Equal.sym(Bool, C.owns(~C.is_rook, w, C.at(board, r)), False{}, no_rook(w, C.at(board, r), B.lookup(board, U32.to_nat(r), bare))) :
     {U32.is_eq(a, C.choose(w, 4, 60)) && U32.is_eq(C.rank(a), C.rank(b)) &&
      U32.is_eq(C.delta(C.file(a), C.file(b)), 2) && C.has_right(rights, r) && _ &&
-     C.clear(board, a, r) && Bool.not(C.attacked(board, Bool.not(w), a)) &&
+     C.clear(board, 0, a, r) && Bool.not(C.attacked(board, Bool.not(w), a)) &&
      Bool.not(C.attacked(board, Bool.not(w), ((a + b) / 2 : U32))) == False{} : Bool}
   blocked(U32.is_eq(a, C.choose(w, 4, 60)) && U32.is_eq(C.rank(a), C.rank(b)) &&
           U32.is_eq(C.delta(C.file(a), C.file(b)), 2) && C.has_right(rights, r),
-          C.clear(board, a, r), Bool.not(C.attacked(board, Bool.not(w), a)),
+          C.clear(board, 0, a, r), Bool.not(C.attacked(board, Bool.not(w), a)),
           Bool.not(C.attacked(board, Bool.not(w), ((a + b) / 2 : U32))))
 
 def only_step(+step: Bool, +castle: Bool, ok: {step || castle == True{} : Bool},
