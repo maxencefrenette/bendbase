@@ -196,8 +196,9 @@ def stalemate_premise(+p: C.Position, +xs: List<&2, C.MoveResult>, safe: {Laws.i
 def below_limit(+limit: Nat, +h: Nat, +f: Nat, eq: {Nat.sub(limit, h) == 1n+f : Nat}) -> {Nat.is_lt(h, limit) == True{} : Bool}:
   Pair.fst({Nat.is_lt(h, limit) == True{} : Bool}, {Nat.sub(limit, 1n+h) == f : Nat}, budget_step(limit, h, f, eq))
 
-# These parameters are precisely the move-list and WDL laws needed by KvK.
-# Prove the result for every implementation satisfying them.
+# Induct on the remaining quiet plies, max(100 - clock, 0), for arbitrary
+# king placements. At zero the cutoff draws. A legal KvK move adds one
+# to the clock, so every child in the inductive step has one fewer ply.
 def batch(
   ~moves: C.Position -> List<&2, C.MoveResult>, ~score: C.Position -> Laws.WDL,
   ~exact: @p:C.Position -> @m:C.Move -> {Laws.for_move(m, moves(p)) == C.reference(p, m) : List<&2, C.MoveResult>},
@@ -274,6 +275,30 @@ def hit(+ok: Bool, yes: {ok == True{} : Bool}) -> {as_wdl(Table.answer(ok)) == S
   %Equal.sym(Bool, ok, True{}, yes) : {as_wdl(Table.answer(_)) == Some{Laws.Draw{}} : Maybe<Laws.WDL>}
   {==}
 
+# Membership and game value are independent: probe membership once, then
+# apply the quiet-ply induction to the same abstract position.
+def member_on(valid: @+board:C.Board -> Bool -> Bool, +board: C.Board, +w: Bool, +rights: U32, +ep: U32, +clock: Nat,
+              material: {M.class_of(board) == B.material() : M.Class}, admitted: {valid(board, w) == True{} : Bool}) ->
+    {Table.belongs(valid, C.Pos{board, w, rights, ep, clock}) == True{} : Bool}:
+  B.both_true(Table.covers(M.class_of(board)), valid(board, w), covered(M.class_of(board), material), admitted)
+
+def member_at(+p: C.Position, root: Laws.Root(B.material(), p)) -> {Table.belongs(M.admissible, p) == True{} : Bool}:
+  match p:
+    case C.Pos{+board, +white, +rights, +ep, +clock}:
+      (material, admissible, allowed) = root
+      member_on(M.admissible, board, white, rights, ep, clock, material, admissible)
+
+def probe_member(+p: C.Position, root: Laws.Root(B.material(), p)) ->
+    {Laws.probe(Laws.generate(M.KvK{}), p) == Some{Laws.Draw{}} : Maybe<Laws.WDL>}:
+  hit(Table.belongs(M.admissible, p), member_at(p, root))
+
+def probe_value(~score: C.Position -> Laws.WDL, +p: C.Position,
+               hit: {Laws.probe(Laws.generate(M.KvK{}), p) == Some{Laws.Draw{}} : Maybe<Laws.WDL>},
+               draw: {score(p) == Laws.Draw{} : Laws.WDL}) ->
+    {Laws.probe(Laws.generate(M.KvK{}), p) == Some{score(p)} : Maybe<Laws.WDL>}:
+  %Equal.sym(Laws.WDL, score(p), Laws.Draw{}, draw) : {Laws.probe(Laws.generate(M.KvK{}), p) == Some{_} : Maybe<Laws.WDL>}
+  hit
+
 def kvk_probe_correct(
   ~moves: C.Position -> List<&2, C.MoveResult>, ~score: C.Position -> Laws.WDL,
   ~exact: @p:C.Position -> @m:C.Move -> {Laws.for_move(m, moves(p)) == C.reference(p, m) : List<&2, C.MoveResult>},
@@ -286,16 +311,11 @@ def kvk_probe_correct(
     case C.Pos{+board, +white, +rights, +ep, +h}:
       (+material, +admissible, allowed) = root
       +pos = {C.Pos{board, white, rights, ep, h} : C.Position}
-      +matches = Table.covers(M.class_of(board))
-      +valid = M.admissible(board, white)
-      result = bare_kings_draw(~moves, ~score, ~exact, ~cutoff, ~stalemate, ~optimal,
-                               pos, (material, admissible, allowed))
-      %Equal.sym(Laws.WDL, score(pos), Laws.Draw{}, result) :
-        {Laws.probe(Laws.generate(M.KvK{}), pos) == Some{_} : Maybe<Laws.WDL>}
-      hit(matches && valid, B.both_true(matches, valid, covered(M.class_of(board), material), admissible))
+      probe_value(~score, pos, probe_member(pos, (material, admissible, {==})),
+                  bare_kings_draw(~moves, ~score, ~exact, ~cutoff, ~stalemate, ~optimal, pos, (material, admissible, allowed)))
 
 def Laws.moves(p):
-  E.sources(p, 64n)
+  E.moves_to(p, 64n)
 
 def terminal_value(below: Bool, mate: Bool) -> Laws.WDL:
   match below mate:

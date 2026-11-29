@@ -134,17 +134,32 @@ def GoodList(+h: Nat, xs: List<&2, C.MoveResult>) -> Data:
     case Nil{}: Unit
     case head <> tail: Sigma<&2, &2, Good(h, head), _ => GoodList(h, tail)>
 
-def accepted(+h: Nat, +m: C.MoveResult, +ok: Bool, prove: {ok == True{} : Bool} -> Good(h, m)) ->
-    GoodList(h, C.accept(ok, m)):
+# An occupied source yields either no row or the reference result. Inspect
+# the acceptance flag once and use the same rule for any property of rows.
+def accepted(-Claim: List<&2, C.MoveResult> -> Type,
+             +row: C.MoveResult, +ok: Bool, empty: Claim([]),
+             on_move: {ok == True{} : Bool} -> Claim([row])) ->
+    Claim(C.accept(ok, row)):
   match ok:
-    case False{}: Unit{}
-    case True{}: (prove({==}), Unit{})
+    case False{}: empty
+    case True{}: on_move({==})
 
-def king_result(+board: C.Board, +w: Bool, +rights: U32, +h: Nat, +a: U32, +b: U32, +promo: U32) -> C.MoveResult:
-  +zero = Bool.not(C.vacant(C.at(board, b)))
-  lost = (C.choose(w, 3, 12) .|. C.rook_bit(a) .|. C.rook_bit(b) : U32)
-  C.Played{C.Step{a, b, promo}, C.Pos{C.after_piece(board, w, C.King{}, a, b, promo),
-    Bool.not(w), U32.and(rights, U32.not(lost)), 64, C.next_clock(h, zero)}, zero}
+def occupied(-Claim: List<&2, C.MoveResult> -> Type,
+             +board: C.Board, +w: Bool, +rights: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +z: U32,
+             +color: Bool, +k: C.KindOfMan, empty: Claim([]),
+             on_move: {C.target_ok(w, C.at(board, b)) == True{} : Bool} ->
+                      {C.geometry(board, rights, w, ep, a, b, z, k) == True{} : Bool} ->
+                      {C.king_safe(64n, C.after_piece(board, w, k, a, b, z), w) == True{} : Bool} ->
+                      Claim([C.result(board, w, rights, h, a, b, z, k)])) ->
+    Claim(C.candidate(board, w, rights, ep, h, a, b, z, C.Man{color, k})):
+  +turn = Bool.not(Bool.xor(w, color))
+  +target = C.target_ok(w, C.at(board, b))
+  +geometry = C.geometry(board, rights, w, ep, a, b, z, k)
+  +safe = C.king_safe(64n, C.after_piece(board, w, k, a, b, z), w)
+  accepted(Claim, C.result(board, w, rights, h, a, b, z, k), turn && target && geometry && safe, empty,
+    +ok => on_move(K.and_right(turn, target, K.and_left(turn && target, geometry, K.and_left(turn && target && geometry, safe, ok))),
+                   K.and_right(turn && target, geometry, K.and_left(turn && target && geometry, safe, ok)),
+                   K.and_right(turn && target && geometry, safe, ok)))
 
 def quiet_clock(+h: Nat, +c: C.Cell, vacant: {c == C.Vacant{} : C.Cell}) ->
     {C.next_clock(h, Bool.not(C.vacant(c))) == 1n+h : Nat}:
@@ -156,32 +171,37 @@ def next_safe(+board: C.Board, +w: Bool, safe: {C.king_safe(64n, board, w) == Tr
   %Equal.sym(Bool, Bool.not(Bool.not(w)), w, K.double_not(w)) : {C.king_safe(64n, board, _) == True{} : Bool}
   safe
 
+# Read both conjuncts of king geometry in one symbolic step.
+def separate(-Claim: Type, +a: Bool, +b: Bool, +both: {a && b == True{} : Bool},
+             use: {a == True{} : Bool} -> {b == True{} : Bool} -> Claim) -> Claim:
+  use(K.and_left(a, b, both), K.and_right(a, b, both))
+
+def king_geometry(-Claim: Type, +board: C.Board, +rights: U32, +w: Bool, +ep: U32, +a: U32, +b: U32, +promo: U32,
+                  ok: {C.geometry(board, rights, w, ep, a, b, promo, C.King{}) == True{} : Bool},
+                  use: {U32.is_eq(promo, 0) == True{} : Bool} ->
+                       {K.attacks(a, b) || C.castle(board, rights, w, a, b) == True{} : Bool} -> Claim) -> Claim:
+  separate(Claim, U32.is_eq(promo, 0), K.attacks(a, b) || C.castle(board, rights, w, a, b), ok, use)
+
 def king_result_good(+board: C.Board, +w: Bool, +rights: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +promo: U32,
                      +bare: B.Bare(board), occupied_ok: {C.target_ok(w, C.at(board, b)) == True{} : Bool},
                      +geometry: {C.geometry(board, rights, w, ep, a, b, promo, C.King{}) == True{} : Bool},
                      safe: {C.king_safe(64n, C.after_piece(board, w, C.King{}, a, b, promo), w) == True{} : Bool}) ->
-    Good(h, king_result(board, w, rights, h, a, b, promo)):
+    Good(h, C.result(board, w, rights, h, a, b, promo, C.King{})):
   +step = K.attacks(a, b)
   +castle = C.castle(board, rights, w, a, b)
-  +zero_promo = U32.is_eq(promo, 0)
-  regular = eq_u32(promo, 0, K.and_left(zero_promo, step || castle, geometry))
-  legal_step = only_step(step, castle, K.and_right(zero_promo, step || castle, geometry), no_castle(board, rights, w, a, b, bare))
-  ordinary = step_file(C.delta(C.file(a), C.file(b)), C.delta(C.rank(a), C.rank(b)), legal_step)
-  vacant = vacant_target(w, C.at(board, b), B.lookup(board, U32.to_nat(b), bare), occupied_ok)
-  after_bare = moved_bare(board, w, a, b, promo, bare, ordinary, regular)
-  ((after_bare, next_safe(C.after_piece(board, w, C.King{}, a, b, promo), w, safe)), quiet_clock(h, C.at(board, b), vacant))
+  king_geometry(Good(h, C.result(board, w, rights, h, a, b, promo, C.King{})), board, rights, w, ep, a, b, promo, geometry,
+    zero_promo => step_or_castle =>
+      regular = eq_u32(promo, 0, zero_promo)
+      legal_step = only_step(step, castle, step_or_castle, no_castle(board, rights, w, a, b, bare))
+      ordinary = step_file(C.delta(C.file(a), C.file(b)), C.delta(C.rank(a), C.rank(b)), legal_step)
+      vacant = vacant_target(w, C.at(board, b), B.lookup(board, U32.to_nat(b), bare), occupied_ok)
+      after_bare = moved_bare(board, w, a, b, promo, bare, ordinary, regular)
+      ((after_bare, next_safe(C.after_piece(board, w, C.King{}, a, b, promo), w, safe)), quiet_clock(h, C.at(board, b), vacant)))
 
 def king_candidate(+board: C.Board, +w: Bool, +rights: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +promo: U32,
                    +color: Bool, bare: B.Bare(board)) -> GoodList(h, C.candidate(board, w, rights, ep, h, a, b, promo, C.Man{color, C.King{}})):
-  +turn = Bool.not(Bool.xor(w, color))
-  +target = C.target_ok(w, C.at(board, b))
-  +geometry = C.geometry(board, rights, w, ep, a, b, promo, C.King{})
-  +safe = C.king_safe(64n, C.after_piece(board, w, C.King{}, a, b, promo), w)
-  accepted(h, king_result(board, w, rights, h, a, b, promo), turn && target && geometry && safe,
-    +ok => king_result_good(board, w, rights, ep, h, a, b, promo, bare,
-      K.and_right(turn, target, K.and_left(turn && target, geometry, K.and_left(turn && target && geometry, safe, ok))),
-      K.and_right(turn && target, geometry, K.and_left(turn && target && geometry, safe, ok)),
-      K.and_right(turn && target && geometry, safe, ok)))
+  occupied(xs => GoodList(h, xs), board, w, rights, ep, h, a, b, promo, color, C.King{}, Unit{},
+           target => geometry => safe => (king_result_good(board, w, rights, ep, h, a, b, promo, bare, target, geometry, safe), Unit{}))
 
 def candidate_good(+board: C.Board, +w: Bool, +rights: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +promo: U32,
                    +c: C.Cell, bare: B.Bare(board), piece: B.BareCell(c)) ->

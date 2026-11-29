@@ -22,10 +22,14 @@ def answer(covered: Bool) -> Answer:
     case True{}: Draw{}
     case False{}: Outside{}
 
-# The table has no entries. A raw probe checks that the position belongs
-# to its domain, then returns the same result for either side to move.
+# Keeping validation as a parameter lets the membership proof reason about
+# its Boolean result for any board. The raw probe supplies the chess rule.
+def belongs(valid: @+board:Chess.Board -> Bool -> Bool, p: Chess.Position) -> Bool:
+  match p:
+    case Chess.Pos{+board, white, _, _, _}:
+      covers(Material.class_of(board)) && valid(board, white)
+
 def probe(t: Table, p: Chess.Position) -> Answer:
-  match t p:
-    case Nil{} Chess.Pos{+board, white, _, _, _}:
-      answer(covers(Material.class_of(board)) && Material.admissible(board, white))
-    case _ <> _ _: Outside{}
+  match t:
+    case Nil{}: answer(belongs(Material.admissible, p))
+    case _ <> _: Outside{}

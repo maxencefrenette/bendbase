@@ -94,40 +94,106 @@ def gate_nil(+ok: Bool) -> {[] == gate(ok, []) : Rows}:
     case True{}: {==}
     case False{}: {==}
 
-def filtered_one(+r: C.MoveResult, +ok: Bool) ->
-    {List.filter.put(C.MoveResult, r, [], ok) == gate(ok, [r]) : Rows}:
+def under_five(+c: Cmp, +d: Cmp, le: {Cmp.is_le(c) == True{} : Bool}, next: {R.adjacent(c, d) == True{} : Bool}) ->
+    {Cmp.is_lt(d) == True{} : Bool}:
+  match c d:
+    case LT{} LT{}: {==}
+    case LT{} EQ{}: next
+    case LT{} GT{}: next
+    case EQ{} LT{}: {==}
+    case EQ{} EQ{}: next
+    case EQ{} GT{}: next
+    case GT{} LT{}: {==}
+    case GT{} EQ{}: le
+    case GT{} GT{}: le
+
+def zero_code(+z: U32, zero: {U32.is_eq(z, 0) == True{} : Bool}) -> {U32.is_lt(z, 5) == True{} : Bool}:
+  %Equal.sym(U32, z, 0, M.eq_u32(z, 0, zero)) : {U32.is_lt(_, 5) == True{} : Bool}
+  {==}
+
+def normal_code(+z: U32, +allowed: Bool, ok: {U32.is_eq(z, 0) && allowed == True{} : Bool}) ->
+    {U32.is_lt(z, 5) == True{} : Bool}:
+  zero_code(z, K.and_left(U32.is_eq(z, 0), allowed, ok))
+
+def geometry_bound(+board: C.Board, +rights: U32, +w: Bool, +ep: U32, +a: U32, +b: U32,
+                   +z: U32, +k: C.KindOfMan, ok: {C.geometry(board, rights, w, ep, a, b, z, k) == True{} : Bool}) ->
+    {U32.is_lt(z, 5) == True{} : Bool}:
+  match k:
+    case C.Pawn{}:
+      +promotion = Bool.not(Bool.xor(U32.is_eq(C.rank(b), C.choose(w, 7, 0)), U32.is_ne(z, 0)))
+      +le = U32.is_le(z, 4)
+      pair = K.and_left(promotion && le, C.pawn_step(board, w, ep, a, b), ok)
+      under_five(U32.cmp(z, 4), U32.cmp(z, 5), K.and_right(promotion, le, pair), R.step(z, 4, {==}))
+    case C.King{}:
+      M.king_geometry({U32.is_lt(z, 5) == True{} : Bool}, board, rights, w, ep, a, b, z, ok,
+        zero => _ => zero_code(z, zero))
+    case C.Bishop{}: normal_code(z, C.attacks_from(board, w, C.Bishop{}, a, b), ok)
+    case C.Knight{}: normal_code(z, C.attacks_from(board, w, C.Knight{}, a, b), ok)
+    case C.Rook{}: normal_code(z, C.attacks_from(board, w, C.Rook{}, a, b), ok)
+    case C.Queen{}: normal_code(z, C.attacks_from(board, w, C.Queen{}, a, b), ok)
+
+# Every row returned by the chess reference has its candidate's key and a
+# representable promotion. Prove both facts together, at the acceptance step.
+def valid_promotion(m: C.Move) -> Bool:
+  match m:
+    case C.Step{_, _, z}: U32.is_lt(z, 5)
+
+def ValidRows(+m: C.Move, xs: Rows) -> Data:
+  match xs:
+    case Nil{}: Unit
+    case +r <> tail:
+      Sigma<&2, &2, {L.move_of(r) == m : C.Move}, _ => Sigma<&2, &2, {valid_promotion(m) == True{} : Bool}, _ => ValidRows(m, tail)>>
+
+def candidate_rows(+board: C.Board, +w: Bool, +rights: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +z: U32, +c: C.Cell) ->
+    ValidRows(C.Step{a, b, z}, C.candidate(board, w, rights, ep, h, a, b, z, c)):
+  match c:
+    case C.Vacant{}: Unit{}
+    case C.Man{+color, +k}:
+      M.occupied(xs => ValidRows(C.Step{a, b, z}, xs), board, w, rights, ep, h, a, b, z, color, k, Unit{},
+        target => geometry => safe => ({==}, geometry_bound(board, rights, w, ep, a, b, z, k, geometry), Unit{}))
+
+def board_rows(+ok: Bool, +board: C.Board, +w: Bool, +rights: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +z: U32) ->
+    ValidRows(C.Step{a, b, z}, C.on_board(ok, board, w, rights, ep, h, a, b, z)):
+  match ok:
+    case False{}: Unit{}
+    case True{}: candidate_rows(board, w, rights, ep, h, a, b, z, C.at(board, a))
+
+def reference_rows(+p: C.Position, +m: C.Move) -> ValidRows(m, C.reference(p, m)):
+  match p m:
+    case C.Pos{+board, +w, +rights, +ep, +h} C.Step{+a, +b, +z}:
+      board_rows(U32.is_lt(a, 64) && U32.is_lt(b, 64), board, w, rights, ep, h, a, b, z)
+
+def gate_cons(+ok: Bool, +r: C.MoveResult, +tail: Rows) ->
+    {List.filter.put(C.MoveResult, r, gate(ok, tail), ok) == gate(ok, r <> tail) : Rows}:
   match ok:
     case True{}: {==}
     case False{}: {==}
 
-def filtered_accept(+q: C.Move, +r: C.MoveResult, +ok: Bool) ->
-    {L.for_move(q, C.accept(ok, r)) == gate(C.same(q, L.move_of(r)), C.accept(ok, r)) : Rows}:
-  match ok:
-    case False{}: gate_nil(C.same(q, L.move_of(r)))
-    case True{}: filtered_one(r, C.same(q, L.move_of(r)))
-
-def candidate_tag(+q: C.Move, +board: C.Board, +w: Bool, +rights: U32, +ep: U32, +h: Nat,
-                  +a: U32, +b: U32, +k: U32, +cell: C.Cell) ->
-    {L.for_move(q, C.candidate(board, w, rights, ep, h, a, b, k, cell)) ==
-     gate(C.same(q, C.Step{a, b, k}), C.candidate(board, w, rights, ep, h, a, b, k, cell)) : Rows}:
-  match cell:
-    case C.Vacant{}: gate_nil(C.same(q, C.Step{a, b, k}))
-    case C.Man{+color, +piece}:
-      filtered_accept(q, C.result(board, w, rights, h, a, b, k, piece), C.permitted(board, w, rights, ep, a, b, k, color, piece))
-
-def board_tag(+ok: Bool, +q: C.Move, +board: C.Board, +w: Bool, +rights: U32, +ep: U32,
-              +h: Nat, +a: U32, +b: U32, +k: U32) ->
-    {L.for_move(q, C.on_board(ok, board, w, rights, ep, h, a, b, k)) ==
-     gate(C.same(q, C.Step{a, b, k}), C.on_board(ok, board, w, rights, ep, h, a, b, k)) : Rows}:
-  match ok:
-    case False{}: gate_nil(C.same(q, C.Step{a, b, k}))
-    case True{}: candidate_tag(q, board, w, rights, ep, h, a, b, k, C.at(board, a))
+def filter_rows(+q: C.Move, +m: C.Move, +xs: Rows, valid: ValidRows(m, xs)) ->
+    {L.for_move(q, xs) == gate(C.same(q, m), xs) : Rows}:
+  match xs:
+    case Nil{}: gate_nil(C.same(q, m))
+    case +r <> +tail:
+      (key, promo, rest) = valid
+      +ok = C.same(q, m)
+      %Equal.sym(C.Move, L.move_of(r), m, key) :
+        {List.filter.put(C.MoveResult, r, L.for_move(q, tail), C.same(q, _)) == gate(ok, r <> tail) : Rows}
+      %Equal.sym(Rows, L.for_move(q, tail), gate(ok, tail), filter_rows(q, m, tail, rest)) :
+        {List.filter.put(C.MoveResult, r, _, ok) == gate(ok, r <> tail) : Rows}
+      gate_cons(ok, r, tail)
 
 def tag(+p: C.Position, +q: C.Move, +m: C.Move) ->
     {L.for_move(q, C.reference(p, m)) == gate(C.same(q, m), C.reference(p, m)) : Rows}:
-  match p m:
-    case C.Pos{+board, +w, +rights, +ep, +h} C.Step{+a, +b, +k}:
-      board_tag(U32.is_lt(a, 64) && U32.is_lt(b, 64), q, board, w, rights, ep, h, a, b, k)
+  filter_rows(q, m, C.reference(p, m), reference_rows(p, m))
+
+def promo_bound(+m: C.Move, +xs: Rows, valid: ValidRows(m, xs)) ->
+    {gate(valid_promotion(m), xs) == xs : Rows}:
+  match xs:
+    case Nil{}: Equal.sym(Rows, [], gate(valid_promotion(m), []), gate_nil(valid_promotion(m)))
+    case +head <> +tail:
+      (key, promo, rest) = valid
+      %Equal.sym(Bool, valid_promotion(m), True{}, promo) : {gate(_, head <> tail) == head <> tail : Rows}
+      {==}
 
 def identical(+q: C.Move, +m: C.Move, +yes: {C.same(q, m) == True{} : Bool}) -> {q == m : C.Move}:
   match q m:
@@ -249,66 +315,6 @@ def sources_exact(+p: C.Position, +x: U32, +y: U32, +z: U32, +n: Nat, +fits: {R.
             K.and_left(R.can_inc(a), R.fits(i), fits), dests_row(p, x, y, z, a),
             sources_exact(p, x, y, z, i, K.and_right(R.can_inc(a), R.fits(i), fits)))
 
-def under_five(+c: Cmp, +d: Cmp, le: {Cmp.is_le(c) == True{} : Bool}, next: {R.adjacent(c, d) == True{} : Bool}) ->
-    {Cmp.is_lt(d) == True{} : Bool}:
-  match c d:
-    case LT{} LT{}: {==}
-    case LT{} EQ{}: next
-    case LT{} GT{}: next
-    case EQ{} LT{}: {==}
-    case EQ{} EQ{}: next
-    case EQ{} GT{}: next
-    case GT{} LT{}: {==}
-    case GT{} EQ{}: le
-    case GT{} GT{}: le
-
-def normal_code(+z: U32, +allowed: Bool, ok: {U32.is_eq(z, 0) && allowed == True{} : Bool}) ->
-    {U32.is_lt(z, 5) == True{} : Bool}:
-  %Equal.sym(U32, z, 0, M.eq_u32(z, 0, K.and_left(U32.is_eq(z, 0), allowed, ok))) : {U32.is_lt(_, 5) == True{} : Bool}
-  {==}
-
-def geometry_bound(+board: C.Board, +rights: U32, +w: Bool, +ep: U32, +a: U32, +b: U32,
-                   +z: U32, +k: C.KindOfMan, ok: {C.geometry(board, rights, w, ep, a, b, z, k) == True{} : Bool}) ->
-    {U32.is_lt(z, 5) == True{} : Bool}:
-  match k:
-    case C.Pawn{}:
-      +promotion = Bool.not(Bool.xor(U32.is_eq(C.rank(b), C.choose(w, 7, 0)), U32.is_ne(z, 0)))
-      +le = U32.is_le(z, 4)
-      pair = K.and_left(promotion && le, C.pawn_step(board, w, ep, a, b), ok)
-      under_five(U32.cmp(z, 4), U32.cmp(z, 5), K.and_right(promotion, le, pair), R.step(z, 4, {==}))
-    case C.King{}: normal_code(z, C.attacks_from(board, w, C.King{}, a, b) || C.castle(board, rights, w, a, b), ok)
-    case C.Bishop{}: normal_code(z, C.attacks_from(board, w, C.Bishop{}, a, b), ok)
-    case C.Knight{}: normal_code(z, C.attacks_from(board, w, C.Knight{}, a, b), ok)
-    case C.Rook{}: normal_code(z, C.attacks_from(board, w, C.Rook{}, a, b), ok)
-    case C.Queen{}: normal_code(z, C.attacks_from(board, w, C.Queen{}, a, b), ok)
-
-def permitted_bound(+board: C.Board, +w: Bool, +rights: U32, +ep: U32, +a: U32, +b: U32, +z: U32,
-                    +color: Bool, +k: C.KindOfMan, ok: {C.permitted(board, w, rights, ep, a, b, z, color, k) == True{} : Bool}) ->
-    {U32.is_lt(z, 5) == True{} : Bool}:
-  +eligible = Bool.not(Bool.xor(w, color)) && C.target_ok(w, C.at(board, b))
-  +geometry = C.geometry(board, rights, w, ep, a, b, z, k)
-  +safe = C.king_safe(64n, C.after_piece(board, w, k, a, b, z), w)
-  geometry_bound(board, rights, w, ep, a, b, z, k, K.and_right(eligible, geometry, K.and_left(eligible && geometry, safe, ok)))
-
-def bounded_accept(+ok: Bool, +bounded: Bool, +r: C.MoveResult,
-                   legal: {ok == True{} : Bool} -> {bounded == True{} : Bool}) ->
-    {gate(bounded, C.accept(ok, r)) == C.accept(ok, r) : Rows}:
-  match ok:
-    case False{}: Equal.sym(Rows, [], gate(bounded, []), gate_nil(bounded))
-    case True{}:
-      %Equal.sym(Bool, bounded, True{}, legal({==})) : {gate(_, [r]) == [r] : Rows}
-      {==}
-
-def candidate_bound(+board: C.Board, +w: Bool, +rights: U32, +ep: U32, +h: Nat,
-                    +a: U32, +b: U32, +z: U32, +cell: C.Cell) ->
-    {gate(U32.is_lt(z, 5), C.candidate(board, w, rights, ep, h, a, b, z, cell)) ==
-     C.candidate(board, w, rights, ep, h, a, b, z, cell) : Rows}:
-  match cell:
-    case C.Vacant{}: Equal.sym(Rows, [], gate(U32.is_lt(z, 5), []), gate_nil(U32.is_lt(z, 5)))
-    case C.Man{+color, +k}:
-      bounded_accept(C.permitted(board, w, rights, ep, a, b, z, color, k), U32.is_lt(z, 5), C.result(board, w, rights, h, a, b, z, k),
-                     ok => permitted_bound(board, w, rights, ep, a, b, z, color, k, ok))
-
 def bounds(+src_ok: Bool, +dst_ok: Bool, +board: C.Board, +w: Bool, +rights: U32, +ep: U32, +h: Nat,
            +a: U32, +b: U32, +z: U32) ->
     {gate(src_ok, gate(dst_ok, gate(U32.is_lt(z, 5), C.on_board(src_ok && dst_ok, board, w, rights, ep, h, a, b, z)))) ==
@@ -316,16 +322,33 @@ def bounds(+src_ok: Bool, +dst_ok: Bool, +board: C.Board, +w: Bool, +rights: U32
   match src_ok dst_ok:
     case False{} _: {==}
     case True{} False{}: {==}
-    case True{} True{}: candidate_bound(board, w, rights, ep, h, a, b, z, C.at(board, a))
+    case True{} True{}:
+      +row = C.candidate(board, w, rights, ep, h, a, b, z, C.at(board, a))
+      promo_bound(C.Step{a, b, z}, row, candidate_rows(board, w, rights, ep, h, a, b, z, C.at(board, a)))
 
-def exact(+p: C.Position, +m: C.Move) -> {L.for_move(m, sources(p, 64n)) == C.reference(p, m) : Rows}:
-  match p m:
-    case C.Pos{+board, +w, +rights, +ep, +h} C.Step{+a, +b, +z}:
-      +pos = {C.Pos{board, w, rights, ep, h} : C.Position}
+# Keep the position and source limit symbolic when checking enumeration.
+def moves_to(p: C.Position, limit: Nat) -> Rows:
+  match p:
+    case C.Pos{board, w, rights, ep, clock}: sources(C.Pos{board, w, rights, ep, clock}, limit)
+
+def moves_to_exact(+p: C.Position, +x: U32, +y: U32, +z: U32, +n: Nat, fits: {R.fits(n) == True{} : Bool}) ->
+    {L.for_move(C.Step{x, y, z}, moves_to(p, n)) ==
+     gate(U32.is_lt(x, U32.from_nat(n)), gate(U32.is_lt(y, 64), gate(U32.is_lt(z, 5), C.reference(p, C.Step{x, y, z})))) : Rows}:
+  match p:
+    case C.Pos{+board, +w, +rights, +ep, +clock}:
+      sources_exact(C.Pos{board, w, rights, ep, clock}, x, y, z, n, fits)
+
+def reference_bounds(+p: C.Position, +a: U32, +b: U32, +z: U32) ->
+    {gate(U32.is_lt(a, 64), gate(U32.is_lt(b, 64), gate(U32.is_lt(z, 5), C.reference(p, C.Step{a, b, z})))) ==
+     C.reference(p, C.Step{a, b, z}) : Rows}:
+  match p:
+    case C.Pos{+board, +w, +rights, +ep, +clock}:
+      bounds(U32.is_lt(a, 64), U32.is_lt(b, 64), board, w, rights, ep, clock, a, b, z)
+
+def exact(+p: C.Position, +m: C.Move) -> {L.for_move(m, moves_to(p, 64n)) == C.reference(p, m) : Rows}:
+  match m:
+    case C.Step{+a, +b, +z}:
       +q = {C.Step{a, b, z} : C.Move}
-      +r = C.reference(pos, q)
-      +u = U32.is_lt(a, 64)
-      +v = U32.is_lt(b, 64)
-      %Equal.sym(Rows, L.for_move(q, sources(pos, 64n)), gate(u, gate(v, gate(U32.is_lt(z, 5), r))),
-                 sources_exact(pos, a, b, z, 64n, {==})) : {_ == r : Rows}
-      bounds(u, v, board, w, rights, ep, h, a, b, z)
+      +r = C.reference(p, q)
+      Equal.trans(Rows, L.for_move(q, moves_to(p, 64n)), gate(U32.is_lt(a, 64), gate(U32.is_lt(b, 64), gate(U32.is_lt(z, 5), r))), r,
+                  moves_to_exact(p, a, b, z, 64n, {==}), reference_bounds(p, a, b, z))
