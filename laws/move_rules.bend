@@ -83,7 +83,10 @@ def clear_from(n: Nat, +board: Board, +a: U32, +b: U32) -> Bool:
       +s = U32.from_nat(p)
       (Bool.not(between(a, b, s)) || vacant(at(board, s))) && clear_from(p, board, a, b)
 
-def clear(board: Board, a: U32, b: U32) -> Bool: clear_from(64n, board, a, b)
+def clear(board: Board, a: U32, b: U32) -> Bool:
+  match board:
+    case Nil{}: clear_from(64n, [], a, b)
+    case c <> tail: clear_from(64n, c <> tail, a, b)
 
 def choose(white: Bool, a: U32, b: U32) -> U32:
   match white:
