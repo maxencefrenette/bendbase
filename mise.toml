@@ -1,5 +1,6 @@
 [tools]
 "conda:clang" = "21.1.8"
+"github:bendlang/bend" = "2.0.40"
 
 [settings]
 experimental = true
