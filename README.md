@@ -5,9 +5,13 @@ Chess win/draw/loss (WDL) tablebases in Bend 2. Results are from the viewpoint o
 | Material | Generation and probing |
 | --- | --- |
 | KvK | Every admissible position is a draw. |
-| KQvK | Either side can own the queen. The generator builds the move graph once and works backward from the 100-halfmove cutoff. A capture of the queen leads to the KvK draw. |
+| KQvK | King and queen versus king. |
+| KBvK | King and bishop versus king. |
+| KNvK | King and knight versus king. |
 
-Use `generate(material)` to build a table and `probe(table, position)` to look up a result. The KQvK table stores positions with halfmove clock zero, no castling rights, and no en passant target. For other admissible KQvK positions, the probe evaluates the remaining plies directly.
+For each three-man class, the generator covers both piece colors and both sides to move. It builds the legal-move graph once and works backward from the 100-halfmove cutoff. Capturing the extra piece leads to the KvK draw.
+
+Use `generate(material)` to build a table and `probe(table, position)` to look up a result. Each three-man table stores positions with halfmove clock zero, no castling rights, and no en passant target. For other admissible positions of the same material, the probe evaluates the remaining plies directly.
 
 ## Formal verification
 

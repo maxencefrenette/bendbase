@@ -2,10 +2,10 @@ import Base
 import ../laws/move_rules.bend as C
 import ../laws/laws.bend as L
 import ./move_exact.bend as E
-import ./kqvk_moves_fast.bend as Fast
-import ./kqvk_move.bend as M
+import ./three_man_moves_fast.bend as Fast
+import ./three_man_move.bend as M
 import ./kvk_move.bend as Move
-import ./kqvk_material.bend as Q
+import ./three_man_material.bend as Q
 
 def moves(p: C.Position) -> E.Rows:
   Fast.moves(p, 64n)
@@ -27,7 +27,7 @@ def live(+p: C.Position) -> Bool:
   M.active(p) && Bool.not(L.no_moves(moves(p)))
 
 # Each recursive call either descends one quiet ply or advances to the
-# next sibling. Queen captures leave the terminal KvK valuation.
+# next sibling. Captures of the extra man leave the terminal KvK valuation.
 def fold(+f: Nat, +xs: E.Rows, +acc: L.WDL) -> L.WDL:
   match f xs:
     case _ Nil{}: acc
@@ -55,7 +55,7 @@ def inactive(+f: Nat, +p: C.Position, stopped: {live(p) == False{} : Bool}) ->
         {select(_, p, u => fold(n, moves(p), L.Loss{})) == terminal(p) : L.WDL}
       {==}
 
-def no_queen(+p: C.Position, e: {M.active(p) == False{} : Bool}) -> {live(p) == False{} : Bool}:
+def no_extra(+p: C.Position, e: {M.active(p) == False{} : Bool}) -> {live(p) == False{} : Bool}:
   %Equal.sym(Bool, M.active(p), False{}, e) : {_ && Bool.not(L.no_moves(moves(p))) == False{} : Bool}
   {==}
 
@@ -81,7 +81,7 @@ def child_value(+h: Nat, +f: Nat, +r: C.MoveResult, step: M.Step(h, r),
   match step:
     case Inr{inv}:
       +q = L.child(r)
-      +done = no_queen(q, bare_inactive(q, inv))
+      +done = no_extra(q, bare_inactive(q, inv))
       Equal.trans(L.WDL, at_depth(f, q), terminal(q), value(q), inactive(f, q, done),
         Equal.sym(L.WDL, value(q), terminal(q), inactive(Nat.sub(100n, C.clock(q)), q, done)))
     case Inl{clock}:
@@ -119,7 +119,7 @@ def at_live(+p: C.Position, +f: Nat, on: {live(p) == True{} : Bool}) ->
   %Equal.sym(Bool, live(p), True{}, on) : {select(_, p, u => fold(f, moves(p), L.Loss{})) == fold(f, moves(p), L.Loss{}) : L.WDL}
   {==}
 
-def has_moves(+a: Bool, +e: Bool, queen: {a == True{} : Bool}, live: {e == False{} : Bool}) -> {a && Bool.not(e) == True{} : Bool}:
-  %Equal.sym(Bool, a, True{}, queen) : {_ && Bool.not(e) == True{} : Bool}
+def has_moves(+a: Bool, +e: Bool, present: {a == True{} : Bool}, live: {e == False{} : Bool}) -> {a && Bool.not(e) == True{} : Bool}:
+  %Equal.sym(Bool, a, True{}, present) : {_ && Bool.not(e) == True{} : Bool}
   %Equal.sym(Bool, e, False{}, live) : {Bool.not(_) == True{} : Bool}
   {==}

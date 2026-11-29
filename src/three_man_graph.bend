@@ -2,7 +2,7 @@ import Base
 import ../laws/move_rules.bend as C
 import ../laws/laws.bend as L
 import ./move_exact.bend as E
-import ./kqvk_moves_fast.bend as Fast
+import ./three_man_moves_fast.bend as Fast
 
 # Legality, board effects and move ordering are independent of the input
 # halfmove clock. Only the child's halfmove field has to be reconstructed.

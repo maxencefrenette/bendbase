@@ -2,13 +2,13 @@ import Base
 import ../laws/move_rules.bend as C
 import ../laws/laws.bend as L
 import ./move_exact.bend as E
-import ./kqvk_index.bend as I
-import ./kqvk_graph.bend as G
-import ./kqvk_value.bend as V
-import ./kqvk_move.bend as M
+import ./three_man_index.bend as I
+import ./three_man_graph.bend as G
+import ./three_man_value.bend as V
+import ./three_man_move.bend as M
 
 # Quiet successors with canonical flags need only their table index.
-# A queen capture is independent of depth. Other positions keep the
+# A capture of the extra man is independent of depth. Other positions keep the
 # exact child so indexing cannot change a result.
 type Edge is Data:
   Indexed{key: U32}
@@ -68,7 +68,7 @@ def capture_correct(+f: Nat, +h: Nat, +q: C.Position, +on: Bool, e: {M.active(G.
     case True{}: {==}
     case False{}:
       +p = G.clocked(q, 0n)
-      Equal.sym(L.WDL, V.at_depth(f, p), V.terminal(p), V.inactive(f, p, V.no_queen(p, e)))
+      Equal.sym(L.WDL, V.at_depth(f, p), V.terminal(p), V.inactive(f, p, V.no_extra(p, e)))
 
 def edge_correct(+f: Nat, +h: Nat, +r: C.MoveResult) ->
     {meaning(f, h, edge(r)) == V.at_depth(f, L.child(G.advance(h, r))) : L.WDL}:

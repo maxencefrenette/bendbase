@@ -1,14 +1,14 @@
 import Base
 import ../laws/move_rules.bend as C
 import ../laws/laws.bend as L
-import ./kqvk_material.bend as Q
+import ./three_man_material.bend as Q
 import ./kvk_move.bend as M
 import ./king_safety.bend as K
 import ./move_exact.bend as E
 
 def active(p: C.Position) -> Bool:
   match p:
-    case C.Pos{board, _, _, _, _}: Q.has_queen(board)
+    case C.Pos{board, _, _, _, _}: Q.has_extra(board)
 
 def Step(+h: Nat, +r: C.MoveResult) -> Data:
   Either<&2, &2, {C.clock(L.child(r)) == 1n+h : Nat}, M.Invariant(L.child(r))>
@@ -25,19 +25,19 @@ def append_all(+h: Nat, +xs: E.Rows, +ys: E.Rows, left: All(h, xs), right: All(h
       (first, rest) = left
       (first, append_all(h, tail, ys, rest, right))
 
-def nonking_queen(+owner: Bool, +w: Bool, +c: C.Cell, pieces: Q.allowed(owner, c),
+def king_target(+owner: Bool, +w: Bool, +c: C.Cell, pieces: Q.allowed(owner, c),
                   target: {C.target_ok(w, c) == True{} : Bool}) ->
-    {C.vacant(c) == True{} : Bool} | {Q.queen(c) == True{} : Bool}:
+    {C.vacant(c) == True{} : Bool} | {Q.extra(c) == True{} : Bool}:
   match c:
     case C.Vacant{}: Inl{{==}}
     case C.Man{_, C.Queen{}}: Inr{{==}}
+    case C.Man{_, C.Bishop{}}: Inr{{==}}
+    case C.Man{_, C.Knight{}}: Inr{{==}}
     case C.Man{+color, C.King{}}:
       bad = K.and_right(Bool.xor(color, w), False{}, target)
-      Empty.absurd({C.vacant(c) == True{} : Bool} | {Q.queen(c) == True{} : Bool}, M.absurd_bool(bad))
-    case C.Man{_, C.Pawn{}}: Empty.absurd({C.vacant(c) == True{} : Bool} | {Q.queen(c) == True{} : Bool}, pieces)
-    case C.Man{_, C.Rook{}}: Empty.absurd({C.vacant(c) == True{} : Bool} | {Q.queen(c) == True{} : Bool}, pieces)
-    case C.Man{_, C.Knight{}}: Empty.absurd({C.vacant(c) == True{} : Bool} | {Q.queen(c) == True{} : Bool}, pieces)
-    case C.Man{_, C.Bishop{}}: Empty.absurd({C.vacant(c) == True{} : Bool} | {Q.queen(c) == True{} : Bool}, pieces)
+      Empty.absurd({C.vacant(c) == True{} : Bool} | {Q.extra(c) == True{} : Bool}, M.absurd_bool(bad))
+    case C.Man{_, C.Pawn{}}: Empty.absurd({C.vacant(c) == True{} : Bool} | {Q.extra(c) == True{} : Bool}, pieces)
+    case C.Man{_, C.Rook{}}: Empty.absurd({C.vacant(c) == True{} : Bool} | {Q.extra(c) == True{} : Bool}, pieces)
 
 def quiet_target(+h: Nat, +c: C.Cell, empty: {C.vacant(c) == True{} : Bool}) ->
     {C.next_clock(h, Bool.not(C.vacant(c))) == 1n+h : Nat}:
@@ -45,10 +45,10 @@ def quiet_target(+h: Nat, +c: C.Cell, empty: {C.vacant(c) == True{} : Bool}) ->
   {==}
 
 def king_step(+board: C.Board, +w: Bool, +rights: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +z: U32,
-              +owner: Bool, +pieces: Q.OneQueen(board, owner),
+              +owner: Bool, +pieces: Q.OneExtra(board, owner),
               geom: {C.geometry(board, rights, w, ep, a, b, z, C.King{}) == True{} : Bool},
               safe: {C.king_safe(64n, C.after_piece(board, w, C.King{}, a, b, z), w) == True{} : Bool},
-              victim: {C.vacant(C.at(board, b)) == True{} : Bool} | {Q.queen(C.at(board, b)) == True{} : Bool}) ->
+              victim: {C.vacant(C.at(board, b)) == True{} : Bool} | {Q.extra(C.at(board, b)) == True{} : Bool}) ->
     Step(h, C.result(board, w, rights, h, a, b, z, C.King{})):
   match victim:
     case Inl{empty}: Inl{quiet_target(h, C.at(board, b), empty)}
@@ -75,7 +75,7 @@ def xor_self(+w: Bool) -> {Bool.xor(w, w) == False{} : Bool}:
     case True{}: {==}
     case False{}: {==}
 
-def queen_target(+w: Bool, +c: C.Cell, allowed: Q.allowed(w, c), target: {C.target_ok(w, c) == True{} : Bool}) ->
+def extra_target(+w: Bool, +c: C.Cell, allowed: Q.allowed(w, c), target: {C.target_ok(w, c) == True{} : Bool}) ->
     {C.vacant(c) == True{} : Bool}:
   match c:
     case C.Vacant{}: {==}
@@ -85,42 +85,65 @@ def queen_target(+w: Bool, +c: C.Cell, allowed: Q.allowed(w, c), target: {C.targ
       %xor_self(w) : {_ == True{} : Bool}
       %allowed : {Bool.xor(_, w) == True{} : Bool}
       same
+    case C.Man{+color, C.Bishop{}}:
+      same = K.and_left(Bool.xor(color, w), True{}, target)
+      %xor_self(w) : {_ == True{} : Bool}
+      %allowed : {Bool.xor(_, w) == True{} : Bool}
+      same
+    case C.Man{+color, C.Knight{}}:
+      same = K.and_left(Bool.xor(color, w), True{}, target)
+      %xor_self(w) : {_ == True{} : Bool}
+      %allowed : {Bool.xor(_, w) == True{} : Bool}
+      same
     case C.Man{_, C.Pawn{}}: Empty.absurd({False{} == True{} : Bool}, allowed)
     case C.Man{_, C.Rook{}}: Empty.absurd({False{} == True{} : Bool}, allowed)
-    case C.Man{_, C.Knight{}}: Empty.absurd({False{} == True{} : Bool}, allowed)
-    case C.Man{_, C.Bishop{}}: Empty.absurd({False{} == True{} : Bool}, allowed)
 
 def change_owner(+a: Bool, +b: Bool, +c: C.Cell, e: {a == b : Bool}, allowed: Q.allowed(a, c)) -> Q.allowed(b, c):
   %e : Q.allowed(_, c)
   allowed
 
-def queen_empty(+owner: Bool, +w: Bool, +c: C.Cell, e: {owner == w : Bool}, allowed: Q.allowed(owner, c),
+def extra_empty(+owner: Bool, +w: Bool, +c: C.Cell, e: {owner == w : Bool}, allowed: Q.allowed(owner, c),
                 target: {C.target_ok(w, c) == True{} : Bool}) -> {C.vacant(c) == True{} : Bool}:
-  queen_target(w, c, change_owner(owner, w, c, e, allowed), target)
+  extra_target(w, c, change_owner(owner, w, c, e, allowed), target)
+
+def nonpawn_clock(+h: Nat, +vacant: Bool, +pawn: Bool, ordinary: {pawn == False{} : Bool},
+                  quiet: {C.next_clock(h, Bool.not(vacant)) == 1n+h : Nat}) ->
+    {C.next_clock(h, pawn || Bool.not(vacant)) == 1n+h : Nat}:
+  %Equal.sym(Bool, pawn, False{}, ordinary) : {C.next_clock(h, _ || Bool.not(vacant)) == 1n+h : Nat}
+  quiet
+
+def extra_moves(+k: C.KindOfMan, +board: C.Board, +w: Bool, +rights: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +z: U32,
+                +owner: Bool, +color: Bool, pieces: Q.OneExtra(board, owner), source: {color == owner : Bool},
+                ordinary: {C.is_pawn(k) == False{} : Bool}) ->
+    All(h, C.candidate(board, w, rights, ep, h, a, b, z, C.Man{color, k})):
+  M.occupied(xs => All(h, xs), board, w, rights, ep, h, a, b, z, color, k, Unit{},
+    turn => target => _ => _ =>
+      same = Equal.trans(Bool, w, color, owner, turn_color(w, color, turn), source)
+      empty = extra_empty(owner, w, C.at(board, b), Equal.sym(Bool, w, owner, same),
+                Q.lookup(board, U32.to_nat(b), owner, pieces), target)
+      clock = quiet_target(h, C.at(board, b), empty)
+      (Inl{nonpawn_clock(h, C.vacant(C.at(board, b)), C.is_pawn(k), ordinary, clock)}, Unit{}))
 
 def candidate_steps(+board: C.Board, +w: Bool, +rights: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +z: U32,
-                    +owner: Bool, +pieces: Q.OneQueen(board, owner), +c: C.Cell, source: Q.allowed(owner, c)) ->
+                    +owner: Bool, +pieces: Q.OneExtra(board, owner), +c: C.Cell, source: Q.allowed(owner, c)) ->
     All(h, C.candidate(board, w, rights, ep, h, a, b, z, c)):
   match c:
     case C.Vacant{}: Unit{}
     case C.Man{+color, C.King{}}:
       M.occupied(xs => All(h, xs), board, w, rights, ep, h, a, b, z, color, C.King{}, Unit{},
         _ => target => geom => safe => (king_step(board, w, rights, ep, h, a, b, z, owner, pieces, geom, safe,
-          nonking_queen(owner, w, C.at(board, b), Q.lookup(board, U32.to_nat(b), owner, pieces), target)), Unit{}))
+          king_target(owner, w, C.at(board, b), Q.lookup(board, U32.to_nat(b), owner, pieces), target)), Unit{}))
     case C.Man{+color, C.Queen{}}:
-      M.occupied(xs => All(h, xs), board, w, rights, ep, h, a, b, z, color, C.Queen{}, Unit{},
-        turn => target => _ => _ =>
-          same = Equal.trans(Bool, w, color, owner, turn_color(w, color, turn), source)
-          empty = queen_empty(owner, w, C.at(board, b), Equal.sym(Bool, w, owner, same),
-                   Q.lookup(board, U32.to_nat(b), owner, pieces), target)
-          (Inl{quiet_target(h, C.at(board, b), empty)}, Unit{}))
+      extra_moves(C.Queen{}, board, w, rights, ep, h, a, b, z, owner, color, pieces, source, {==})
+    case C.Man{+color, C.Bishop{}}:
+      extra_moves(C.Bishop{}, board, w, rights, ep, h, a, b, z, owner, color, pieces, source, {==})
+    case C.Man{+color, C.Knight{}}:
+      extra_moves(C.Knight{}, board, w, rights, ep, h, a, b, z, owner, color, pieces, source, {==})
     case C.Man{_, C.Pawn{}}: Empty.absurd(All(h, C.candidate(board, w, rights, ep, h, a, b, z, c)), source)
     case C.Man{_, C.Rook{}}: Empty.absurd(All(h, C.candidate(board, w, rights, ep, h, a, b, z, c)), source)
-    case C.Man{_, C.Knight{}}: Empty.absurd(All(h, C.candidate(board, w, rights, ep, h, a, b, z, c)), source)
-    case C.Man{_, C.Bishop{}}: Empty.absurd(All(h, C.candidate(board, w, rights, ep, h, a, b, z, c)), source)
 
 def board_steps(+ok: Bool, +board: C.Board, +w: Bool, +rights: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +z: U32,
-                +owner: Bool, +pieces: Q.OneQueen(board, owner)) -> All(h, C.on_board(ok, board, w, rights, ep, h, a, b, z)):
+                +owner: Bool, +pieces: Q.OneExtra(board, owner)) -> All(h, C.on_board(ok, board, w, rights, ep, h, a, b, z)):
   match ok:
     case False{}: Unit{}
     case True{}: candidate_steps(board, w, rights, ep, h, a, b, z, owner, pieces, C.at(board, a), Q.lookup(board, U32.to_nat(a), owner, pieces))

@@ -8,12 +8,13 @@ import ./bare_board.bend as B
 import ./kvk_move.bend as Move
 import ./move_exact.bend as E
 import ./king_safety.bend as K
-import ./kqvk_material.bend as Queen
-import ./kqvk_move.bend as QM
-import ./kqvk_value.bend as V
-import ./kqvk_table.bend as QT
-import ./kqvk_layers.bend as Layers
-import ./kqvk_moves_fast.bend as Fast
+import ./three_man_material.bend as X
+import ./three_man_move.bend as QM
+import ./three_man_value.bend as V
+import ./three_man_table.bend as QT
+import ./three_man_layers.bend as Layers
+import ./three_man_index.bend as I
+import ./three_man_moves_fast.bend as Fast
 
 # Removing an initial segment of the caller's move list preserves the
 # reference guarantees for all matching entries in the remaining segment.
@@ -259,18 +260,20 @@ def bare_kings_draw(
 
 type Tablebase is Data:
   Kings{table: Table.Table}
-  QueenEndgame{table: Layers.Table}
+  ThreeMan{piece: X.Extra, table: Layers.Table}
 
 def Laws.Table():
   Tablebase
 
-def build(queen: @+h:Nat -> Layers.Table, material: M.Supported) -> Tablebase:
+def build(make: @+prefix:U32 -> Layers.Table, material: M.Supported) -> Tablebase:
   match material:
     case M.KvK{}: Kings{Table.generate()}
-    case M.KQvK{}: QueenEndgame{queen(0n)}
+    case M.KQvK{}: ThreeMan{X.Queen{}, make(I.prefix(X.Queen{}))}
+    case M.KBvK{}: ThreeMan{X.Bishop{}, make(I.prefix(X.Bishop{}))}
+    case M.KNvK{}: ThreeMan{X.Knight{}, make(I.prefix(X.Knight{}))}
 
 def Laws.generate(material):
-  build(Layers.generate(20n, 100n), material)
+  build(Layers.generate(20n, 100n, 0n), material)
 
 def as_wdl(a: Table.Answer) -> Maybe<Laws.WDL>:
   match a:
@@ -280,7 +283,7 @@ def as_wdl(a: Table.Answer) -> Maybe<Laws.WDL>:
 def Laws.probe(t, p):
   match t:
     case Kings{table}: as_wdl(Table.probe(table, p))
-    case QueenEndgame{table}: QT.probe(table, p)
+    case ThreeMan{piece, table}: QT.probe(piece, table, p)
 
 def covered(+c: M.Class, eq: {c == B.material() : M.Class}) -> {Table.covers(c) == True{} : Bool}:
   %Equal.sym(M.Class, c, B.material(), eq) : {Table.covers(_) == True{} : Bool}
@@ -404,7 +407,7 @@ def Laws.stalemate_draw(p, stale):
   stalemate_value(p, stale)
 
 def invariant_value(+p: C.Position, +inv: Move.Invariant(p)) -> {Laws.value(p) == Laws.Draw{} : Laws.WDL}:
-  inactive = V.no_queen(p, V.bare_inactive(p, inv))
+  inactive = V.no_extra(p, V.bare_inactive(p, inv))
   Equal.trans(Laws.WDL, V.value(p), V.terminal(p), Laws.Draw{}, V.inactive(Nat.sub(100n, C.clock(p)), p, inactive),
     safe_value(Nat.is_lt(C.clock(p), 100n), Laws.in_check(p), Laws.no_moves(Laws.moves(p)), no_check(p, inv)))
 
@@ -462,18 +465,18 @@ def expired_children(+h: Nat, +xs: E.Rows, all: QM.All(h, xs), +next: {Nat.sub(1
       (step, rest) = all
       (expired_child(h, r, step, next), expired_children(h, tail, rest, next))
 
-def queen_steps(+p: C.Position, domain: QM.Domain(p)) -> QM.All(C.clock(p), Laws.moves(p)):
+def extra_steps(+p: C.Position, domain: QM.Domain(p)) -> QM.All(C.clock(p), Laws.moves(p)):
   %Equal.sym(E.Rows, Laws.moves(p), E.moves_to(p, 64n), Fast.exact(p, 64n)) : QM.All(C.clock(p), _)
   QM.steps(p, 64n, domain)
 
-def queen_layer(+f: Nat, +p: C.Position, +eq: {Nat.sub(100n, C.clock(p)) == f : Nat}, domain: QM.Domain(p),
-                queen: {QM.active(p) == True{} : Bool}, +live: {Laws.no_moves(Laws.moves(p)) == False{} : Bool}) ->
+def three_man_layer(+f: Nat, +p: C.Position, +eq: {Nat.sub(100n, C.clock(p)) == f : Nat}, domain: QM.Domain(p),
+                present: {QM.active(p) == True{} : Bool}, +live: {Laws.no_moves(Laws.moves(p)) == False{} : Bool}) ->
     {Laws.value(p) == Laws.best_child(~q => Laws.flip(Laws.value(q)), Laws.moves(p)) : Laws.WDL}:
   match f:
     case 0n:
       +h = C.clock(p)
       +xs = Laws.moves(p)
-      drawn = expired_children(h, xs, queen_steps(p, domain), next_exhausted(100n, h, eq))
+      drawn = expired_children(h, xs, extra_steps(p, domain), next_exhausted(100n, h, eq))
       Equal.trans(Laws.WDL, Laws.value(p), Laws.Draw{}, Laws.best_child(~q => Laws.flip(Laws.value(q)), xs),
         Laws.fifty_move_draw(p, exhausted(100n, h, eq)),
         Equal.sym(Laws.WDL, Laws.best_child(~q => Laws.flip(Laws.value(q)), xs), Laws.Draw{}, best_draw(xs, drawn, live)))
@@ -484,12 +487,12 @@ def queen_layer(+f: Nat, +p: C.Position, +eq: {Nat.sub(100n, C.clock(p)) == f : 
         {V.at_depth(_, p) == Laws.best_child(~q => Laws.flip(Laws.value(q)), Laws.moves(p)) : Laws.WDL}
       Equal.trans(Laws.WDL, V.at_depth(1n+n, p), V.fold(n, Laws.moves(p), Laws.Loss{}),
         Laws.best_child(~q => Laws.flip(Laws.value(q)), Laws.moves(p)),
-        V.at_live(p, n, V.has_moves(QM.active(p), Laws.no_moves(Laws.moves(p)), queen, live)),
-        V.best(n, h, Laws.moves(p), Laws.Loss{}, queen_steps(p, domain), next))
+        V.at_live(p, n, V.has_moves(QM.active(p), Laws.no_moves(Laws.moves(p)), present, live)),
+        V.best(n, h, Laws.moves(p), Laws.Loss{}, extra_steps(p, domain), next))
 
-def queen_present(+board: C.Board, pieces: Queen.Sides(board)) -> {Queen.has_queen(board) == True{} : Bool}:
+def extra_present(+board: C.Board, pieces: X.Sides(board)) -> {X.has_extra(board) == True{} : Bool}:
   (owner, one) = pieces
-  Queen.present(board, owner, one)
+  X.present(board, owner, one)
 
 def Laws.optimal_play(material, p, domain, below, live):
   match material p:
@@ -499,19 +502,29 @@ def Laws.optimal_play(material, p, domain, below, live):
       optimal_kings(pos, playable_invariant(pos, (material_eq, valid)), live)
     case M.KQvK{} C.Pos{+board, +white, +rights, +ep, +h}:
       (material_eq, _) = domain
-      +pieces = Queen.from_class(board, material_eq)
-      queen_layer(Nat.sub(100n, h), C.Pos{board, white, rights, ep, h}, {==}, pieces, queen_present(board, pieces), live)
+      +pieces = X.from_class(X.Queen{}, board, material_eq)
+      three_man_layer(Nat.sub(100n, h), C.Pos{board, white, rights, ep, h}, {==}, pieces, extra_present(board, pieces), live)
+    case M.KBvK{} C.Pos{+board, +white, +rights, +ep, +h}:
+      (material_eq, _) = domain
+      +pieces = X.from_class(X.Bishop{}, board, material_eq)
+      three_man_layer(Nat.sub(100n, h), C.Pos{board, white, rights, ep, h}, {==}, pieces, extra_present(board, pieces), live)
+    case M.KNvK{} C.Pos{+board, +white, +rights, +ep, +h}:
+      (material_eq, _) = domain
+      +pieces = X.from_class(X.Knight{}, board, material_eq)
+      three_man_layer(Nat.sub(100n, h), C.Pos{board, white, rights, ep, h}, {==}, pieces, extra_present(board, pieces), live)
 
-def table_correct(queen: @+h:Nat -> Layers.Table, +material: M.Supported, +p: C.Position, root: Laws.Root(M.class_for(material), p),
-                  queen_correct: @+q:C.Position -> Laws.Root(M.class_for(M.KQvK{}), q) ->
-                    {QT.probe(queen(0n), q) == Some{V.value(q)} : Maybe<Laws.WDL>}) ->
-    {Laws.probe(build(queen, material), p) == Some{Laws.value(p)} : Maybe<Laws.WDL>}:
+def table_correct(make: @+prefix:U32 -> Layers.Table, +material: M.Supported, +p: C.Position, root: Laws.Root(M.class_for(material), p),
+                  generated: @+piece:X.Extra -> @+q:C.Position -> Laws.Root(X.material(piece), q) ->
+                    {QT.probe(piece, make(I.prefix(piece)), q) == Some{V.value(q)} : Maybe<Laws.WDL>}) ->
+    {Laws.probe(build(make, material), p) == Some{Laws.value(p)} : Maybe<Laws.WDL>}:
   match material:
     case M.KvK{}:
       kvk_probe_correct(~Laws.moves, ~Laws.value, ~q => m => Laws.legal_moves_exact(q, m),
                         ~q => lim => Laws.fifty_move_draw(q, lim), ~q => stale => Laws.stalemate_draw(q, stale),
                         ~q => inv => below => live => optimal_kings(q, inv, live), p, root)
-    case M.KQvK{}: queen_correct(p, root)
+    case M.KQvK{}: generated(X.Queen{}, p, root)
+    case M.KBvK{}: generated(X.Bishop{}, p, root)
+    case M.KNvK{}: generated(X.Knight{}, p, root)
 
 def Laws.tablebase_correct(material, p, root):
-  table_correct(Layers.generate(20n, 100n), material, p, root, QT.correct)
+  table_correct(Layers.generate(20n, 100n, 0n), material, p, root, QT.correct)

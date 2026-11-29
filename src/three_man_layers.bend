@@ -1,14 +1,14 @@
 import Base
 import ../laws/move_rules.bend as C
 import ../laws/laws.bend as L
-import ./kqvk_value.bend as V
-import ./kqvk_index.bend as I
+import ./three_man_value.bend as V
+import ./three_man_index.bend as I
 import ./kvk_move.bend as Move
 import ./move_exact.bend as E
-import ./kqvk_edges.bend as D
-import ./kqvk_graph.bend as G
-import ./kqvk_move.bend as M
-import ./kqvk_moves_fast.bend as Fast
+import ./three_man_edges.bend as D
+import ./three_man_graph.bend as G
+import ./three_man_move.bend as M
+import ./three_man_moves_fast.bend as Fast
 
 type Entry is Data:
   Row{key: U32, result: L.WDL}
@@ -93,8 +93,8 @@ def describe(+k: U32, +p: C.Position, +xs: E.Rows) -> Node:
 def distinct(+k: U32) -> Bool:
   +white = U32.and(k, 63)
   +black = U32.and(U32.shrn(k, 6n), 63)
-  +queen = U32.and(U32.shrn(k, 12n), 63)
-  U32.is_ne(white, black) && U32.is_ne(white, queen) && U32.is_ne(black, queen)
+  +extra = U32.and(U32.shrn(k, 12n), 63)
+  U32.is_ne(white, black) && U32.is_ne(white, extra) && U32.is_ne(black, extra)
 
 def vertex(+k: U32, used: Bool) -> Graph:
   match used:
@@ -133,8 +133,8 @@ def layers(+plies: Nat, +h: Nat, +g: Graph) -> Table:
     case 0n: EmptyTable{}
     case 1n++f: sweep(f, h, layers(f, 1n+h, g), g)
 
-def generate(+width: Nat, +plies: Nat, +h: Nat) -> Table:
-  layers(plies, h, graph(width, 1, 0))
+def generate(+width: Nat, +plies: Nat, +h: Nat, +prefix: U32) -> Table:
+  layers(plies, h, graph(width, 1, prefix))
 
 def RowCorrect(+f: Nat, +h: Nat, entry: Entry) -> Data:
   match entry:
@@ -309,5 +309,5 @@ def iterated(+depth: Nat, +bit: U32, +prefix: U32, +plies: Nat, +h: Nat) ->
     case 0n: Unit{}
     case 1n++f: sweep_correct(depth, bit, prefix, f, h, layers(f, 1n+h, graph(depth, bit, prefix)), iterated(depth, bit, prefix, f, 1n+h))
 
-def generated(+width: Nat, +plies: Nat, +h: Nat) -> Valid(plies, h, generate(width, plies, h)):
-  iterated(width, 1, 0, plies, h)
+def generated(+width: Nat, +plies: Nat, +h: Nat, +prefix: U32) -> Valid(plies, h, generate(width, plies, h, prefix)):
+  iterated(width, 1, prefix, plies, h)

@@ -1,14 +1,32 @@
 import Base
 import ../laws/move_rules.bend as C
 import ./kvk_move.bend as Move
+import ./three_man_material.bend as X
 
-# Six bits per square, followed by queen color and side to move.
+# The low 20 bits index a material table: three squares, owner, and turn.
+# The high bits identify which extra man to reconstruct.
+def prefix(piece: X.Extra) -> U32:
+  match piece:
+    case X.Queen{}: 0
+    case X.Bishop{}: 1048576
+    case X.Knight{}: 2097152
+
+def decode(k: U32) -> C.KindOfMan:
+  match k:
+    case 1: C.Bishop{}
+    case 2: C.Knight{}
+    case _: C.Queen{}
+
+def extra_bits(piece: X.Extra, color: Bool, s: U32) -> U32:
+  U32.or(prefix(piece), U32.or(C.choose(color, 262144, 0), U32.shln(s, 12n)))
+
 def piece_bits(c: C.Cell, +s: U32) -> U32:
   match c:
     case C.Man{True{}, C.King{}}: s
     case C.Man{False{}, C.King{}}: U32.shln(s, 6n)
-    case C.Man{True{}, C.Queen{}}: U32.or(U32.shln(s, 12n), 262144)
-    case C.Man{False{}, C.Queen{}}: U32.shln(s, 12n)
+    case C.Man{color, C.Queen{}}: extra_bits(X.Queen{}, color, s)
+    case C.Man{color, C.Bishop{}}: extra_bits(X.Bishop{}, color, s)
+    case C.Man{color, C.Knight{}}: extra_bits(X.Knight{}, color, s)
     case _: 0
 
 def squares(board: C.Board, +s: U32) -> U32:
@@ -26,10 +44,10 @@ def bit(+k: U32, mask: U32) -> Bool:
 def unpack(+k: U32, h: Nat) -> C.Position:
   +white = U32.and(k, 63)
   +black = U32.and(U32.shrn(k, 6n), 63)
-  +queen = U32.and(U32.shrn(k, 12n), 63)
+  +extra = U32.and(U32.shrn(k, 12n), 63)
   board = List.replicate(C.Cell, 64n, C.Vacant{})
   kings = C.put(C.put(board, white, C.Man{True{}, C.King{}}), black, C.Man{False{}, C.King{}})
-  C.Pos{C.put(kings, queen, C.Man{bit(k, 262144), C.Queen{}}), bit(k, 524288), 0, 64, h}
+  C.Pos{C.put(kings, extra, C.Man{bit(k, 262144), decode(U32.shrn(k, 20n))}), bit(k, 524288), 0, 64, h}
 
 def position(k: U32, h: Nat) -> C.Position:
   match k:
@@ -45,6 +63,8 @@ def same_kind(+a: C.KindOfMan, +b: C.KindOfMan) -> Maybe<&2, {a == b : C.KindOfM
   match a b:
     case C.King{} C.King{}: Some{{==}}
     case C.Queen{} C.Queen{}: Some{{==}}
+    case C.Bishop{} C.Bishop{}: Some{{==}}
+    case C.Knight{} C.Knight{}: Some{{==}}
     case _ _: None{}
 
 def same_man(+w: Bool, +v: Bool, +k: C.KindOfMan, +j: C.KindOfMan,
