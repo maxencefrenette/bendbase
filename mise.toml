@@ -4,3 +4,7 @@
 
 [settings]
 experimental = true
+
+[tasks.check]
+description = "Check the tablebase correctness proof"
+run = "bend src/proof.bend"

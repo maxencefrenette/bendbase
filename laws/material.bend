@@ -1,5 +1,5 @@
 import Base
-import ./MOVE_RULES.bend as Chess
+import ./move_rules.bend as Chess
 
 # One king per side is implicit. KPPvK is Versus{Army{0n, 0n, 0n, 0n, 2n}, Army{0n, 0n, 0n, 0n, 0n}}
 # with Nat counts in queen, rook, bishop, knight, pawn order.

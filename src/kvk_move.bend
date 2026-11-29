@@ -1,7 +1,7 @@
 import Base
-import ./BARE_BOARD.bend as B
-import ./KING_SAFETY.bend as K
-import ./MOVE_RULES.bend as C
+import ./bare_board.bend as B
+import ./king_safety.bend as K
+import ../laws/move_rules.bend as C
 
 def contradiction(b: Bool) -> Type:
   match b:

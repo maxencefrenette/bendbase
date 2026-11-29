@@ -1,14 +1,14 @@
 # Every valuation satisfying the existing chess and WDL laws assigns Draw
 # to every KvK root. kvk_probe_correct applies this result to the table.
 import Base
-import ./MOVE_RULES.bend as C
-import ./LAWS.bend as Laws
-import ./MATERIAL.bend as M
-import ./KVK_TABLE.bend as Table
-import ./BARE_BOARD.bend as B
-import ./KVK_MOVE.bend as Move
-import ./MOVE_EXACT.bend as E
-import ./KING_SAFETY.bend as K
+import ../laws/move_rules.bend as C
+import ../laws/laws.bend as Laws
+import ../laws/material.bend as M
+import ./kvk_table.bend as Table
+import ./bare_board.bend as B
+import ./kvk_move.bend as Move
+import ./move_exact.bend as E
+import ./king_safety.bend as K
 
 # Removing an initial segment of the caller's move list preserves the
 # reference guarantees for all matching entries in the remaining segment.

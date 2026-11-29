@@ -1,9 +1,9 @@
 import Base
-import ./MOVE_RULES.bend as C
-import ./LAWS.bend as L
-import ./MOVE_RANGE.bend as R
-import ./KING_SAFETY.bend as K
-import ./KVK_MOVE.bend as M
+import ../laws/move_rules.bend as C
+import ../laws/laws.bend as L
+import ./move_range.bend as R
+import ./king_safety.bend as K
+import ./kvk_move.bend as M
 
 def Rows() -> Data: List<&2, C.MoveResult>
 

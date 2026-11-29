@@ -1,7 +1,7 @@
 import Base
-import ./MOVE_RULES.bend as C
-import ./MATERIAL.bend as M
-import ./KING_SAFETY.bend as K
+import ../laws/move_rules.bend as C
+import ../laws/material.bend as M
+import ./king_safety.bend as K
 
 def empty_army() -> M.Side: M.Army{0n, 0n, 0n, 0n, 0n}
 def material() -> M.Class: M.class_for(M.KvK{})

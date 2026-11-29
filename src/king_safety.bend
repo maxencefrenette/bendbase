@@ -1,5 +1,5 @@
 import Base
-import ./MOVE_RULES.bend as Chess
+import ../laws/move_rules.bend as Chess
 
 # In KvK the moving king is at a and its opponent at b. King attacks do
 # not depend on color or intervening pieces (see Chess.attacks_from).

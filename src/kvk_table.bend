@@ -1,6 +1,6 @@
 import Base
-import ./MATERIAL.bend as Material
-import ./MOVE_RULES.bend as Chess
+import ../laws/material.bend as Material
+import ../laws/move_rules.bend as Chess
 
 # KvK has no position entries in its byte representation.
 def Table() -> Data: List<&2, Word(8n)>

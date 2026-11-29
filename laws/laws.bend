@@ -1,6 +1,6 @@
 import Base
-import ./MOVE_RULES.bend as Chess
-import ./MATERIAL.bend as Material
+import ./move_rules.bend as Chess
+import ./material.bend as Material
 
 # WDL is always from the viewpoint of the player to move.
 type WDL is Data:
