@@ -1,5 +1,6 @@
 import Base
 import ./MOVE_RULES.bend as Chess
+import ./MATERIAL.bend as Material
 
 # WDL is always from the viewpoint of the player to move.
 type WDL is Data:
@@ -93,19 +94,21 @@ law optimal_play:
   for -has_move: {no_moves(moves(p)) == False{} : Bool}
   {value(p) == best_child(~q => flip(value(q)), moves(p)) : WDL}
 
-# Storage contract. Root(n,p) means a legal supported root with exactly n men.
-# Four-man stored roots have neither castling nor en passant rights. Those
-# storage restrictions never filter legal moves in continuations.
-law Root:
-  for n: Nat
-  for p: Chess.Position
-  Type
+# One table covers one material class in both color assignments, at any clock.
+# The no-rights rule for four men applies only at the stored root.
+def Root(+material: Material.Class, p: Chess.Position) -> Type:
+  match p:
+    case Chess.Pos{+board, white, rights, ep, _}:
+      {Material.class_of(board) == material : Material.Class} &
+      {Material.admissible(board, white) == True{} : Bool} &
+      {Nat.is_ne(Material.piece_count(material), 4n) ||
+        (U32.is_eq(rights, 0) && U32.is_eq(ep, 64)) == True{} : Bool}
 
 law Table:
   Type
 
 law generate:
-  for n: Nat
+  for material: Material.Class
   Table
 
 law probe:
@@ -114,7 +117,7 @@ law probe:
   Maybe<WDL>
 
 law tablebase_correct:
-  for +n: Nat
+  for +material: Material.Class
   for +p: Chess.Position
-  for -root: Root(n, p)
-  {probe(generate(n), p) == Some{value(p)} : Maybe<WDL>}
+  for -root: Root(material, p)
+  {probe(generate(material), p) == Some{value(p)} : Maybe<WDL>}
