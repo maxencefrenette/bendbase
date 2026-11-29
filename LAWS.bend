@@ -9,18 +9,6 @@ type WDL is Data:
 
 # N counts every man, including both kings. Chess.Position carries all
 # state needed for move legality and the halfmove cutoff.
-# Status is determined by chess independently of the table. Mate and stalemate
-# use all legal moves. A dead position admits no legal sequence ending in mate.
-# Playable includes positions in check with a legal evasion.
-type Status is Data:
-  Mate{}
-  Stalemate{}
-  Dead{}
-  Playable{}
-
-law status:
-  for p: Chess.Position
-  Status
 
 # One entry per legal move, including all promotions, castling and en passant
 # when legal. next is the resulting position with the opponent to move.
@@ -81,21 +69,28 @@ law fifty_move_draw:
   for -at_limit: {(Chess.clock(p) >= 100n : Nat) == True{} : Bool}
   {value(p) == Draw{} : WDL}
 
+def in_check(p: Chess.Position) -> Bool:
+  match p:
+    case Chess.Pos{board, white, _, _, _}: Bool.not(Chess.king_safe(64n, board, white))
+
+def no_moves(xs: List<&2, Chess.MoveResult>) -> Bool:
+  List.is_empty(&2, Chess.MoveResult, xs)
+
 law checkmate_loss:
   for +p: Chess.Position
   for -below_limit: {(Chess.clock(p) < 100n : Nat) == True{} : Bool}
-  for -mate: {status(p) == Mate{} : Status}
+  for -mate: {in_check(p) && no_moves(moves(p)) == True{} : Bool}
   {value(p) == Loss{} : WDL}
 
-law terminal_draw:
+law stalemate_draw:
   for +p: Chess.Position
-  for -drawn: {status(p) == Stalemate{} : Status} | {status(p) == Dead{} : Status}
+  for -stalemate: {Bool.not(in_check(p)) && no_moves(moves(p)) == True{} : Bool}
   {value(p) == Draw{} : WDL}
 
 law optimal_play:
   for +p: Chess.Position
   for -below_limit: {(Chess.clock(p) < 100n : Nat) == True{} : Bool}
-  for -playable: {status(p) == Playable{} : Status}
+  for -has_move: {no_moves(moves(p)) == False{} : Bool}
   {value(p) == best_child(~q => flip(value(q)), moves(p)) : WDL}
 
 # Storage contract. Root(n,p) means a legal supported root with exactly n men.
