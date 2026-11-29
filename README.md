@@ -1,5 +1,6 @@
 # Bendbase
 
-Chess WDL tablebases in Bend 2 with a formalized proof of correctness.
+Chess WDL tablebases in Bend 2 with a formalized proof of correctness. WIP.
 
-Astra can't quite do the proofs required to make this work, so I'm abandoning the project until models get better.
+Supported material configurations:
+* KvK
