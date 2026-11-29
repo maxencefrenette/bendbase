@@ -165,6 +165,13 @@ def no_attacker_at(+n: Nat, +i: Index(n), +board: Chess.Board, +w: Bool, +b: U32
         case None{}: or_left(attacker_at(board, w, U32.from_nat(p), b), Chess.attacked_from(p, board, w, b), safe)
         case Some{j}: no_attacker_at(p, j, board, w, b, or_right(attacker_at(board, w, U32.from_nat(p), b), Chess.attacked_from(p, board, w, b), safe))
 
+def no_attacker_on_board(+board: Chess.Board, +i: Index(64n), +w: Bool, +b: U32,
+                         safe: {Chess.attacked(board, w, b) == False{} : Bool}) ->
+    {attacker_at(board, w, square(64n, i), b) == False{} : Bool}:
+  match board:
+    case Nil{}: {==}
+    case cell <> tail: no_attacker_at(64n, i, cell <> tail, w, b, safe)
+
 def not_true(+b: Bool, neg: {Bool.not(b) == True{} : Bool}) -> {b == False{} : Bool}:
   match b:
     case False{}: {==}
@@ -218,6 +225,6 @@ def apart(+board: Chess.Board, +white: Bool, +a: Index(64n), +b: Index(64n),
   +dst = square(64n, b)
   clear = safe_at(64n, b, board, Bool.not(white), legal)
   safe = safe_from_mover(board, white, dst, king_clear(board, Bool.not(white), dst, other, clear))
-  absent = no_attacker_at(64n, a, board, white, dst, safe)
+  absent = no_attacker_on_board(board, a, white, dst, safe)
   %king_attacks(board, white, src, dst) : {_ == False{} : Bool}
   king_attack_false(board, white, src, dst, mover, absent)

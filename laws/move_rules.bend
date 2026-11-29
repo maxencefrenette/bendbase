@@ -119,7 +119,9 @@ def attacked_from(n: Nat, +board: Board, +who: Bool, +s: U32) -> Bool:
       attacker(board, who, a, s, at(board, a)) || attacked_from(p, board, who, s)
 
 def attacked(board: Board, who: Bool, s: U32) -> Bool:
-  attacked_from(64n, board, who, s)
+  match board:
+    case Nil{}: False{}
+    case cell <> tail: attacked_from(64n, cell <> tail, who, s)
 
 def owns(~kind: KindOfMan -> Bool, who: Bool, c: Cell) -> Bool:
   match c:
