@@ -69,7 +69,7 @@ def ordered(cs: Classes, +root: M.Class, acc: Classes) -> Classes:
       ordered(rest, root, include(A.same(a, root) || Nat.is_eq(M.piece_count(a), 2n), a, acc))
 
 def dependencies(+c: M.Class) -> Classes:
-  ordered(descendants(3n, c), M.canonical(c), [])
+  ordered(descendants(Nat.sub(M.piece_count(c), 2n), c), M.canonical(c), [])
 
 def Layouts() -> Data: List<&2, I.Pawns>
 
@@ -87,7 +87,7 @@ def available(+id: U32, ps: I.Pawns) -> Bool:
       U32.is_ne(I.square(p), I.square(id)) &&
         (Bool.xor(I.white(p), I.white(id)) || U32.is_lt(p, id)) && available(id, rest)
 
-# Enumerate the (at most 6^3) rank patterns once. Only expand their files
+# Enumerate the pawn rank patterns once. Only expand their files
 # when the sweep reaches the corresponding total distance to promotion.
 type Pattern is Data:
   Ranks{distance: U32, bases: I.Pawns}
@@ -139,8 +139,10 @@ def layer(ps: Patterns, +total: U32, tail: Layouts) -> Layouts:
     case Nil{}: tail
     case Ranks{d, bs} <> rest: at_distance(U32.is_eq(d, total), bs, layer(rest, total, tail))
 
-# Both single and double pushes go to a smaller total distance. With no
-# pawns, distance zero produces the single plane of mobile officers.
+# Each pawn can be one to six ranks from promotion. With no pawns, there
+# is a single plane at distance zero.
+def distance_count(n: Nat) -> Nat: 1n+Nat.mul(n, 5n)
+
 def distances(n: Nat, +total: U32, +ps: Patterns) -> Layouts:
   match n:
     case 0n: []
@@ -148,4 +150,4 @@ def distances(n: Nat, +total: U32, +ps: Patterns) -> Layouts:
 
 def layouts(+ws: List<&2, Bool>) -> Layouts:
   +n = List.length(&2, Bool, ws)
-  distances(1n+Nat.mul(n, 5n), U32.from_nat(n), patterns(ws))
+  distances(distance_count(n), U32.from_nat(n), patterns(ws))

@@ -1,6 +1,5 @@
 import Base
 import ../laws/laws.bend as L
-import ./three_man_index.bend as I
 
 # A constant subtree represents every address below it with a single WDL.
 type Table is Data:
@@ -35,10 +34,13 @@ def choose(high: Bool, a: Unit -> L.WDL, b: Unit -> L.WDL) -> L.WDL:
     case False{}: a(Unit{})
     case True{}: b(Unit{})
 
-def read(t: Table, +k: U32) -> L.WDL:
+# A six-man address can require 37 bits. Traverse it least-significant bit first.
+def odd(k: Nat) -> Bool: Nat.is_eq(Nat.mod(k, 2n), 1n)
+
+def read(t: Table, +k: Nat) -> L.WDL:
   match t:
     case Uniform{v}: v
-    case Fork{l, r}: choose(I.bit(k, 1), u => read(l, U32.shr(k)), u => read(r, U32.shr(k)))
+    case Fork{l, r}: choose(odd(k), u => read(l, Nat.div(k, 2n)), u => read(r, Nat.div(k, 2n)))
 
 def merged(+v: L.WDL, +w: L.WDL, +eq: Maybe<&2, {v == w : L.WDL}>) ->
     {child(False{}, merge(v, w, eq)) == Uniform{v} : Table} & {child(True{}, merge(v, w, eq)) == Uniform{w} : Table}:
@@ -52,54 +54,54 @@ def joined(+a: Table, +b: Table) -> {child(False{}, join(a, b)) == a : Table} & 
     case Uniform{v} Fork{l, r}: ({==}, {==})
     case Fork{l, r} _: ({==}, {==})
 
-def next_prefix(high: Bool, bit: U32, prefix: U32) -> U32:
+def next_prefix(high: Bool, bit: Nat, prefix: Nat) -> Nat:
   match high:
     case False{}: prefix
-    case True{}: U32.or(prefix, bit)
+    case True{}: Nat.add(prefix, bit)
 
-def address(n: Nat, +bit: U32, +prefix: U32, +k: U32) -> U32:
+def address(n: Nat, +bit: Nat, +prefix: Nat, +k: Nat) -> Nat:
   match n:
     case 0n: prefix
-    case 1n++d: address(d, U32.shl(bit), next_prefix(I.bit(k, 1), bit, prefix), U32.shr(k))
+    case 1n++d: address(d, Nat.add(bit, bit), next_prefix(odd(k), bit, prefix), Nat.div(k, 2n))
 
-def Good(-score: @+key:U32 -> L.WDL, n: Nat, +bit: U32, +prefix: U32, +t: Table) -> Data:
+def Good(-score: @+key:Nat -> L.WDL, n: Nat, +bit: Nat, +prefix: Nat, +t: Table) -> Data:
   match n:
     case 0n: {t == Uniform{score(prefix)} : Table}
-    case 1n++d: Sigma<&2, &2, Good(score, d, U32.shl(bit), prefix, child(False{}, t)),
-                  _ => Good(score, d, U32.shl(bit), U32.or(prefix, bit), child(True{}, t))>
+    case 1n++d: Sigma<&2, &2, Good(score, d, Nat.add(bit, bit), prefix, child(False{}, t)),
+                  _ => Good(score, d, Nat.add(bit, bit), Nat.add(prefix, bit), child(True{}, t))>
 
-def children_with(-score: @+key:U32 -> L.WDL, +d: Nat, +bit: U32, +prefix: U32, +l: Table, +r: Table,
+def children_with(-score: @+key:Nat -> L.WDL, +d: Nat, +bit: Nat, +prefix: Nat, +l: Table, +r: Table,
     pair: {child(False{}, join(l, r)) == l : Table} & {child(True{}, join(l, r)) == r : Table},
-    lhs: Good(score, d, U32.shl(bit), prefix, l), rhs: Good(score, d, U32.shl(bit), U32.or(prefix, bit), r)) ->
+    lhs: Good(score, d, Nat.add(bit, bit), prefix, l), rhs: Good(score, d, Nat.add(bit, bit), Nat.add(prefix, bit), r)) ->
     Good(score, 1n+d, bit, prefix, join(l, r)):
   (a, b) = pair
   %Equal.sym(Table, child(False{}, join(l, r)), l, a) :
-    Sigma<&2, &2, Good(score, d, U32.shl(bit), prefix, _), u => Good(score, d, U32.shl(bit), U32.or(prefix, bit), child(True{}, join(l, r)))>
+    Sigma<&2, &2, Good(score, d, Nat.add(bit, bit), prefix, _), u => Good(score, d, Nat.add(bit, bit), Nat.add(prefix, bit), child(True{}, join(l, r)))>
   %Equal.sym(Table, child(True{}, join(l, r)), r, b) :
-    Sigma<&2, &2, Good(score, d, U32.shl(bit), prefix, l), u => Good(score, d, U32.shl(bit), U32.or(prefix, bit), _)>
+    Sigma<&2, &2, Good(score, d, Nat.add(bit, bit), prefix, l), u => Good(score, d, Nat.add(bit, bit), Nat.add(prefix, bit), _)>
   (lhs, rhs)
 
-def children(-score: @+key:U32 -> L.WDL, +d: Nat, +bit: U32, +prefix: U32, +l: Table, +r: Table,
-    lhs: Good(score, d, U32.shl(bit), prefix, l), rhs: Good(score, d, U32.shl(bit), U32.or(prefix, bit), r)) ->
+def children(-score: @+key:Nat -> L.WDL, +d: Nat, +bit: Nat, +prefix: Nat, +l: Table, +r: Table,
+    lhs: Good(score, d, Nat.add(bit, bit), prefix, l), rhs: Good(score, d, Nat.add(bit, bit), Nat.add(prefix, bit), r)) ->
     Good(score, 1n+d, bit, prefix, join(l, r)):
   children_with(score, d, bit, prefix, l, r, joined(l, r), lhs, rhs)
 
-def branch_read(+k: U32, +t: Table, +high: Bool, is_high: {I.bit(k, 1) == high : Bool}) ->
-    {read(t, k) == read(child(high, t), U32.shr(k)) : L.WDL}:
+def branch_read(+k: Nat, +t: Table, +high: Bool, is_high: {odd(k) == high : Bool}) ->
+    {read(t, k) == read(child(high, t), Nat.div(k, 2n)) : L.WDL}:
   match t high:
     case Uniform{v} True{}: {==}
     case Uniform{v} False{}: {==}
     case Fork{+l, +r} False{}:
-      %Equal.sym(Bool, I.bit(k, 1), False{}, is_high) :
-        {choose(_, u => read(l, U32.shr(k)), u => read(r, U32.shr(k))) == read(l, U32.shr(k)) : L.WDL}
+      %Equal.sym(Bool, odd(k), False{}, is_high) :
+        {choose(_, u => read(l, Nat.div(k, 2n)), u => read(r, Nat.div(k, 2n))) == read(l, Nat.div(k, 2n)) : L.WDL}
       {==}
     case Fork{+l, +r} True{}:
-      %Equal.sym(Bool, I.bit(k, 1), True{}, is_high) :
-        {choose(_, u => read(l, U32.shr(k)), u => read(r, U32.shr(k))) == read(r, U32.shr(k)) : L.WDL}
+      %Equal.sym(Bool, odd(k), True{}, is_high) :
+        {choose(_, u => read(l, Nat.div(k, 2n)), u => read(r, Nat.div(k, 2n))) == read(r, Nat.div(k, 2n)) : L.WDL}
       {==}
 
-def select_good(-score: @+key:U32 -> L.WDL, +d: Nat, +bit: U32, +prefix: U32, +t: Table, +high: Bool,
-                good: Good(score, 1n+d, bit, prefix, t)) -> Good(score, d, U32.shl(bit), next_prefix(high, bit, prefix), child(high, t)):
+def select_good(-score: @+key:Nat -> L.WDL, +d: Nat, +bit: Nat, +prefix: Nat, +t: Table, +high: Bool,
+                good: Good(score, 1n+d, bit, prefix, t)) -> Good(score, d, Nat.add(bit, bit), next_prefix(high, bit, prefix), child(high, t)):
   match high:
     case False{}:
       (l, _) = good
@@ -108,12 +110,12 @@ def select_good(-score: @+key:U32 -> L.WDL, +d: Nat, +bit: U32, +prefix: U32, +t
       (_, r) = good
       r
 
-def correct(-score: @+key:U32 -> L.WDL, +n: Nat, +bit: U32, +prefix: U32, +t: Table, +k: U32, good: Good(score, n, bit, prefix, t)) ->
+def correct(-score: @+key:Nat -> L.WDL, +n: Nat, +bit: Nat, +prefix: Nat, +t: Table, +k: Nat, good: Good(score, n, bit, prefix, t)) ->
     {read(t, k) == score(address(n, bit, prefix, k)) : L.WDL}:
   match n:
     case 0n: Equal.cong(Table, L.WDL, tree => read(tree, k), t, Uniform{score(prefix)}, good)
     case 1n++d:
-      +hi = I.bit(k, 1)
-      Equal.trans(L.WDL, read(t, k), read(child(hi, t), U32.shr(k)), score(address(1n+d, bit, prefix, k)),
-        branch_read(k, t, hi, {==}), correct(score, d, U32.shl(bit), next_prefix(hi, bit, prefix), child(hi, t), U32.shr(k),
+      +hi = odd(k)
+      Equal.trans(L.WDL, read(t, k), read(child(hi, t), Nat.div(k, 2n)), score(address(1n+d, bit, prefix, k)),
+        branch_read(k, t, hi, {==}), correct(score, d, Nat.add(bit, bit), next_prefix(hi, bit, prefix), child(hi, t), Nat.div(k, 2n),
           select_good(score, d, bit, prefix, t, hi, good)))

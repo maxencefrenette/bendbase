@@ -2,7 +2,7 @@ import Base
 import ../laws/laws.bend as L
 import ../laws/move_rules.bend as C
 import ./pawn_index.bend as I
-import ./five_man_index.bend as Five
+import ./five_man_index.bend as Grouped
 import ./table_layout.bend as Plane
 import ./pawn_value.bend as V
 import ./four_man_graph.bend as D
@@ -16,46 +16,46 @@ import ./three_man_graph.bend as G
 import ./material_weight.bend as W
 import ./wdl_trie.bend as T
 
-def slot(+layout: Plane.Layout, ep: U32, h: Nat, +k: U32) -> L.WDL:
+def slot(+layout: Plane.Layout, ep: U32, h: Nat, +k: Nat) -> L.WDL:
   D.stored(Plane.enabled(layout, k), u => V.value(Plane.position(layout, k, ep, h)))
 
 def Valid(width: Nat, +layout: Plane.Layout, +ep: U32, +h: Nat, t: T.Table) -> Data:
-  T.Good(slot(layout, ep, h), width, 1, 0, t)
+  T.Good(slot(layout, ep, h), width, 1n, 0n, t)
 
-def active(+layout: Plane.Layout, +ep: U32, +h: Nat, +k: U32, yes: {Plane.enabled(layout, k) == True{} : Bool}) ->
+def active(+layout: Plane.Layout, +ep: U32, +h: Nat, +k: Nat, yes: {Plane.enabled(layout, k) == True{} : Bool}) ->
     {slot(layout, ep, h, k) == V.value(Plane.position(layout, k, ep, h)) : L.WDL}:
   %Equal.sym(Bool, Plane.enabled(layout, k), True{}, yes) : {D.stored(_, u => V.value(Plane.position(layout, k, ep, h))) == V.value(Plane.position(layout, k, ep, h)) : L.WDL}
   {==}
 
-def hit(+w: Nat, +s: Plane.Layout, +ep: U32, +t: T.Table, +p: C.Position, +k: U32, on: Bool,
-        same: Maybe<&2, {p == Plane.position(s, T.address(w, 1, 0, k), ep, 0n) : C.Position}>) -> L.WDL:
+def hit(+w: Nat, +s: Plane.Layout, +ep: U32, +t: T.Table, +p: C.Position, +k: Nat, on: Bool,
+        same: Maybe<&2, {p == Plane.position(s, T.address(w, 1n, 0n, k), ep, 0n) : C.Position}>) -> L.WDL:
   match on same:
     case True{} Some{_}: T.read(t, k)
     case _ _: V.value(p)
 
-def hit_correct(+w: Nat, +s: Plane.Layout, +ep: U32, +t: T.Table, +p: C.Position, +k: U32, +on: Bool,
-    +same: Maybe<&2, {p == Plane.position(s, T.address(w, 1, 0, k), ep, 0n) : C.Position}>,
-    yes: {Plane.enabled(s, T.address(w, 1, 0, k)) == on : Bool}, valid: Valid(w, s, ep, 0n, t)) ->
+def hit_correct(+w: Nat, +s: Plane.Layout, +ep: U32, +t: T.Table, +p: C.Position, +k: Nat, +on: Bool,
+    +same: Maybe<&2, {p == Plane.position(s, T.address(w, 1n, 0n, k), ep, 0n) : C.Position}>,
+    yes: {Plane.enabled(s, T.address(w, 1n, 0n, k)) == on : Bool}, valid: Valid(w, s, ep, 0n, t)) ->
     {hit(w, s, ep, t, p, k, on, same) == V.value(p) : L.WDL}:
   match on same:
     case True{} Some{eq}:
-      +a = T.address(w, 1, 0, k)
+      +a = T.address(w, 1n, 0n, k)
       %Equal.sym(C.Position, p, Plane.position(s, a, ep, 0n), eq) : {T.read(t, k) == V.value(_) : L.WDL}
       Equal.trans(L.WDL, T.read(t, k), slot(s, ep, 0n, a), V.value(Plane.position(s, a, ep, 0n)),
-        T.correct(slot(s, ep, 0n), w, 1, 0, t, k, valid), active(s, ep, 0n, a, yes))
+        T.correct(slot(s, ep, 0n), w, 1n, 0n, t, k, valid), active(s, ep, 0n, a, yes))
     case True{} None{}: {==}
     case False{} _: {==}
 
 def read_plane(+w: Nat, +s: Plane.Layout, +ep: U32, t: T.Table, +p: C.Position) -> L.WDL:
   +k = Plane.key(s, p)
-  +a = T.address(w, 1, 0, k)
+  +a = T.address(w, 1n, 0n, k)
   +decoded = Plane.position(s, a, ep, 0n)
   hit(w, s, ep, t, p, k, Plane.usable(s, a, decoded), Index.same(p, decoded))
 
 def plane_correct(+w: Nat, +s: Plane.Layout, +ep: U32, +t: T.Table, +p: C.Position, good: Valid(w, s, ep, 0n, t)) ->
     {read_plane(w, s, ep, t, p) == V.value(p) : L.WDL}:
   +k = Plane.key(s, p)
-  +a = T.address(w, 1, 0, k)
+  +a = T.address(w, 1n, 0n, k)
   hit_correct(w, s, ep, t, p, k, Plane.enabled(s, a), Index.same(p, Plane.position(s, a, ep, 0n)), {==}, good)
 
 # The directory contains fixed-pawn slices and the pawnless promotion tables.
@@ -268,7 +268,8 @@ def men_key(m: I.Men, ep: U32) -> U32:
     case I.Two{w, s, C.Pawn{}, v, _, k}: slice_key(I.WithPiece{w, s, v, A.officer(k)}, ep)
     case I.Two{w, _, k, v, d, C.Pawn{}}: slice_key(I.WithPiece{v, d, w, A.officer(k)}, ep)
     case I.Two{w, _, k, v, _, j}: pair_key(A.pairing(Bool.not(Bool.xor(w, v)), A.officer(k), A.officer(j)))
-    case I.Three{w, s, k, v, d, j, u, e, l}: Five.plane_key(Five.triple_id(Five.token(w, s, k), Five.token(v, d, j), Five.token(u, e, l)), ep)
+    case I.Three{w, s, k, v, d, j, u, e, l}: Grouped.plane_key(Grouped.triple_id(I.token(w, s, k), I.token(v, d, j), I.token(u, e, l)), ep)
+    case I.Four{a, b, c, d}: Grouped.plane_key(Grouped.quad_id(a, b, c, d), ep)
     case _: 16777215
 
 def key(p: C.Position) -> U32:

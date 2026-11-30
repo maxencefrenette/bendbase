@@ -17,7 +17,7 @@ import ./three_man_moves_fast.bend as Fast
 import ./four_man_material.bend as A
 import ./material_family.bend as Family
 import ./four_man_table.bend as FT
-import ./five_man_table.bend as Five
+import ./five_man_table.bend as Grouped
 import ./four_man_value.bend as F
 import ./material_weight.bend as W
 import ./pawnless_moves.bend as P
@@ -180,7 +180,7 @@ type Tablebase is Data:
   ThreeMan{piece: A.Piece, table: Layers.Table}
   FourMan{pair: A.Pairing, tables: FT.Tables}
   PawnTable{pair: A.PawnEnding, tables: PC.Book}
-  FiveMan{material: M.Class, tables: PC.Book}
+  GroupedTable{material: M.Class, tables: PC.Book}
 
 def Laws.Table():
   Tablebase
@@ -195,17 +195,17 @@ def build(make: @+prefix:U32 -> Layers.Table, four: @+pair:A.Pairing -> FT.Table
 def generate(material: A.Family) -> Tablebase:
   build(Layers.generate(20n, 100n, 0n), FT.generate(25n, 20n), PT.generate(19n, 25n, 20n), material)
 
-def generate_five(make: @+c:M.Class -> PC.Book, material: M.Class, supported: Bool) -> Tablebase:
+def generate_grouped(make: @+c:M.Class -> PC.Book, material: M.Class, supported: Bool) -> Tablebase:
   match supported:
     case True{}:
       +c = M.canonical(material)
-      FiveMan{c, make(c)}
+      GroupedTable{c, make(c)}
     case False{}: Outside{}
 
 def generate_class(+material: M.Class, small: Bool) -> Tablebase:
   match small:
     case True{}: generate(Family.family(material))
-    case False{}: generate_five(Five.generate(31n, 25n, 20n), material, Nat.is_eq(M.piece_count(material), 5n))
+    case False{}: generate_grouped(Grouped.full, material, M.supported(material))
 
 def Laws.generate(material):
   +m = {material : M.Class}
@@ -223,7 +223,7 @@ def Laws.probe(t, p):
     case ThreeMan{piece, table}: QT.probe(piece, table, p)
     case FourMan{pair, tables}: FT.probe(25n, pair, tables, p)
     case PawnTable{pair, tables}: PT.probe(pair, tables, p)
-    case FiveMan{material, tables}: Five.probe(material, tables, p)
+    case GroupedTable{material, tables}: Grouped.probe(material, tables, p)
 
 def covered(+c: M.Class, eq: {c == B.material() : M.Class}) -> {Table.covers(c) == True{} : Bool}:
   %Equal.sym(M.Class, c, B.material(), eq) : {Table.covers(_) == True{} : Bool}
@@ -503,19 +503,18 @@ def board_playable(+p: C.Position, admitted: {Laws.admissible(p) == True{} : Boo
   match p:
     case C.Pos{board, w, _, _, _}: ({==}, admitted)
 
-# Three officers have weight three, and a single pawn already weighs three.
-# Every five-man position therefore uses the general WDL recurrence.
-def five_count(+n: Nat, yes: {Nat.is_eq(2n+n, 5n) == True{} : Bool}) -> {PV.legacy(n) == False{} : Bool}:
+# Three or more non-kings always use the general WDL recurrence.
+def large_count(+n: Nat, large: {Family.small_size(2n+n) == False{} : Bool}) -> {PV.legacy(n) == False{} : Bool}:
   match n:
-    case 0n: Equal.sym(Bool, False{}, True{}, yes)
-    case 1n+0n: Equal.sym(Bool, False{}, True{}, yes)
-    case 2n+0n: Equal.sym(Bool, False{}, True{}, yes)
+    case 0n: large
+    case 1n+0n: large
+    case 2n+0n: large
     case 3n+_: {==}
 
-def five_weight(+c: M.Class, yes: {Nat.is_eq(M.piece_count(c), 5n) == True{} : Bool}) -> {PV.legacy(W.total(c)) == False{} : Bool}:
+def large_weight(+c: M.Class, large: {Family.small_size(M.piece_count(c)) == False{} : Bool}) -> {PV.legacy(W.total(c)) == False{} : Bool}:
   match c:
     case M.Versus{M.Army{+q, +r, +b, +n, 0n}, M.Army{+u, +v, +x, +y, 0n}}:
-      five_count(W.total(M.Versus{M.Army{q, r, b, n, 0n}, M.Army{u, v, x, y, 0n}}), yes)
+      large_count(W.total(M.Versus{M.Army{q, r, b, n, 0n}, M.Army{u, v, x, y, 0n}}), large)
     case M.Versus{M.Army{+q, +r, +b, +n, 0n}, M.Army{+u, +v, +x, +y, 1n++p}}:
       +first = W.side(M.Army{q, r, b, n, 0n})
       +second = {M.Army{u, v, x, y, p} : M.Side}
@@ -530,37 +529,26 @@ def five_weight(+c: M.Class, yes: {Nat.is_eq(M.piece_count(c), 5n) == True{} : B
         {PV.legacy(Nat.add(_, W.side(other))) == False{} : Bool}
       {==}
 
-def five_large(+p: C.Position, yes: {Nat.is_eq(M.piece_count(Laws.material_of(p)), 5n) == True{} : Bool}) -> {PV.legacy(W.pieces(p)) == False{} : Bool}:
+def large_position(+p: C.Position, large: {Family.small_size(M.piece_count(Laws.material_of(p))) == False{} : Bool}) -> {PV.legacy(W.pieces(p)) == False{} : Bool}:
   match p:
     case C.Pos{+b, _, _, _, _}:
       +c = M.armies(b)
       Equal.trans(Bool, PV.legacy(W.board(b)), PV.legacy(W.total(c)), False{},
-        Equal.cong(Nat, Bool, PV.legacy, W.board(b), W.total(c), W.counts(b)), five_weight(c, yes))
+        Equal.cong(Nat, Bool, PV.legacy, W.board(b), W.total(c), W.counts(b)), large_weight(c, large))
 
 def optimal_supported(+p: C.Position, +small: Bool, size: {Family.small_size(M.piece_count(Laws.material_of(p))) == small : Bool},
-    covered: {small || Nat.is_eq(M.piece_count(Laws.material_of(p)), 5n) == True{} : Bool}, admitted: {Laws.admissible(p) == True{} : Bool},
+    admitted: {Laws.admissible(p) == True{} : Bool},
     below: {Nat.is_lt(C.clock(p), 100n) == True{} : Bool}, live: {Laws.no_moves(Laws.moves(p)) == False{} : Bool}) ->
     {Laws.value(p) == Laws.best_child(~q => Laws.flip(Laws.value(q)), Laws.moves(p)) : Laws.WDL}:
   match small:
     case True{}:
       +m = Laws.material_of(p)
       optimal(Family.family(m), p, playable_family(m, p, size, board_playable(p, admitted)), below, live)
-    case False{}: PV.optimal(p, five_large(p, covered), below, live)
-
-def split_coverage(+n: Nat, covered: {M.supported_size(n) == True{} : Bool}) ->
-    {Family.small_size(n) || Nat.is_eq(n, 5n) == True{} : Bool}:
-  match n:
-    case 0n: {==}
-    case 1n: {==}
-    case 2n: {==}
-    case 3n: {==}
-    case 4n: {==}
-    case 5n: {==}
-    case 6n+_: covered
+    case False{}: PV.optimal(p, large_position(p, size), below, live)
 
 def Laws.optimal_play(p, domain, below, live):
-  (covered, admitted) = domain
-  optimal_supported(p, Family.small_size(M.piece_count(Laws.material_of(p))), {==}, split_coverage(M.piece_count(Laws.material_of(p)), covered), admitted, below, live)
+  (_, admitted) = domain
+  optimal_supported(p, Family.small_size(M.piece_count(Laws.material_of(p))), {==}, admitted, below, live)
 
 def three_correct(make: @+prefix:U32 -> Layers.Table, +x: A.Piece, +p: C.Position, root: A.Playable(A.single_material(x), p),
     generated: @+piece:A.Piece -> @+q:C.Position -> A.Playable(A.single_material(piece), q) ->
@@ -627,25 +615,25 @@ def checked_material(+material: M.Class, +p: C.Position, +supported: {Family.sma
     {Laws.probe(generate_class(material, _), p) == Some{Laws.value(p)} : Maybe<Laws.WDL>}
   generated_correct(Family.family(material), p, playable_family(material, p, supported, playable))
 
-def five_correct(make: @+c:M.Class -> PC.Book, +m: M.Class, +p: C.Position, playable: A.Playable(M.canonical(m), p),
+def grouped_correct(make: @+c:M.Class -> PC.Book, +m: M.Class, +p: C.Position, playable: A.Playable(M.canonical(m), p),
     verified: @+c:M.Class -> @+q:C.Position -> A.Playable(c, q) ->
-      {Five.probe(c, make(c), q) == Some{PV.value(q)} : Maybe<Laws.WDL>}) ->
-    {Laws.probe(generate_five(make, m, True{}), p) == Some{Laws.value(p)} : Maybe<Laws.WDL>}:
+      {Grouped.probe(c, make(c), q) == Some{PV.value(q)} : Maybe<Laws.WDL>}) ->
+    {Laws.probe(generate_grouped(make, m, True{}), p) == Some{Laws.value(p)} : Maybe<Laws.WDL>}:
   verified(M.canonical(m), p, playable)
 
 def supported_table(+m: M.Class, +p: C.Position, +small: Bool, size: {Family.small_size(M.piece_count(m)) == small : Bool},
-    +covered: {small || Nat.is_eq(M.piece_count(m), 5n) == True{} : Bool}, playable: A.Playable(M.canonical(m), p)) ->
+    covered: {M.supported(m) == True{} : Bool}, playable: A.Playable(M.canonical(m), p)) ->
     {Laws.probe(Laws.generate(m), p) == Some{Laws.value(p)} : Maybe<Laws.WDL>}:
   match small:
     case True{}: checked_material(m, p, size, playable)
     case False{}:
       %Equal.sym(Bool, Family.small_size(M.piece_count(m)), False{}, size) :
         {Laws.probe(generate_class(m, _), p) == Some{Laws.value(p)} : Maybe<Laws.WDL>}
-      %Equal.sym(Bool, Nat.is_eq(M.piece_count(m), 5n), True{}, covered) :
-        {Laws.probe(generate_five(Five.generate(31n, 25n, 20n), m, _), p) == Some{Laws.value(p)} : Maybe<Laws.WDL>}
-      five_correct(Five.generate(31n, 25n, 20n), m, p, playable, Five.correct(31n, 25n, 20n))
+      %Equal.sym(Bool, M.supported(m), True{}, covered) :
+        {Laws.probe(generate_grouped(Grouped.full, m, _), p) == Some{Laws.value(p)} : Maybe<Laws.WDL>}
+      grouped_correct(Grouped.full, m, p, playable, Grouped.full_correct)
 
 def Laws.tablebase_correct(p, domain):
   (covered, admitted) = domain
   +m = Laws.material_of(p)
-  supported_table(m, p, Family.small_size(M.piece_count(m)), {==}, split_coverage(M.piece_count(m), covered), board_playable(p, admitted))
+  supported_table(m, p, Family.small_size(M.piece_count(m)), {==}, covered, board_playable(p, admitted))

@@ -30,8 +30,8 @@ def planes(eps: List<&2, U32>, +id: U32, +w: Nat, +s: Layout.Layout, +cache: B.S
     case Nil{}: b
     case +ep <> rest:
       k = I.plane_key(id, ep)
-      t = Layers.sweep(w, 1, 0, w, s, ep, cache, 0n, prev)
-      planes(rest, id, w, s, cache, prev, B.insert(30n, k, B.Slice{w, s, ep, t}, b))
+      t = Layers.sweep(w, 1n, 0n, w, s, ep, cache, 0n, prev)
+      planes(rest, id, w, s, cache, prev, B.insert(I.directory_width(id), k, B.Slice{w, s, ep, t}, b))
 
 def planes_good(+eps: List<&2, U32>, +id: U32, +w: Nat, +s: Layout.Layout, +cache: B.Stock, +prev: T.Table, +b: B.Book,
                 +stock: B.Sound(cache), +valid: B.Valid(w, s, 64, 1n, prev), good: B.Good(b)) -> B.Good(planes(eps, id, w, s, cache, prev, b)):
@@ -39,18 +39,18 @@ def planes_good(+eps: List<&2, U32>, +id: U32, +w: Nat, +s: Layout.Layout, +cach
     case Nil{}: good
     case +ep <> +rest:
       +k = I.plane_key(id, ep)
-      +e = {B.Slice{w, s, ep, Layers.sweep(w, 1, 0, w, s, ep, cache, 0n, prev)} : B.Entry}
-      proof = Layers.swept(w, 1, 0, w, s, ep, cache, 0n, prev, {==}, valid, stock)
-      planes_good(rest, id, w, s, cache, prev, B.insert(30n, k, e, b), stock, valid, B.inserted(30n, k, e, b, proof, good))
+      +e = {B.Slice{w, s, ep, Layers.sweep(w, 1n, 0n, w, s, ep, cache, 0n, prev)} : B.Entry}
+      proof = Layers.swept(w, 1n, 0n, w, s, ep, cache, 0n, prev, {==}, valid, stock)
+      planes_good(rest, id, w, s, cache, prev, B.insert(I.directory_width(id), k, e, b), stock, valid, B.inserted(I.directory_width(id), k, e, b, proof, good))
 
 def slice(+w: Nat, +gs: I.Groups, +ps: I.Pawns, +cache: B.Stock, b: B.Book) -> B.Book:
-  +s = {Layout.FiveMan{gs, ps} : Layout.Layout}
+  +s = {Layout.Grouped{gs, ps} : Layout.Layout}
   prev = Layers.previous(Nat.is_le(w, 19n), w, s, cache)
   planes(targets(ps), I.slice_id(I.tokens(gs, ps)), w, s, cache, prev, b)
 
 def slice_good(+w: Nat, +gs: I.Groups, +ps: I.Pawns, +cache: B.Stock, +b: B.Book, +stock: B.Sound(cache), good: B.Good(b)) ->
     B.Good(slice(w, gs, ps, cache, b)):
-  +s = {Layout.FiveMan{gs, ps} : Layout.Layout}
+  +s = {Layout.Grouped{gs, ps} : Layout.Layout}
   +reuse = Nat.is_le(w, 19n)
   planes_good(targets(ps), I.slice_id(I.tokens(gs, ps)), w, s, cache, Layers.previous(reuse, w, s, cache), b, stock,
     Layers.previous_good(reuse, w, s, cache, stock), good)
@@ -68,20 +68,54 @@ def filled(+ls: Plan.Layouts, +w: Nat, +gs: I.Groups, +lower: B.Book, +current: 
       +cache = {B.Stock{lower, current} : B.Stock}
       filled(rest, w, gs, lower, slice(w, gs, ps, cache, current), base, slice_good(w, gs, ps, cache, current, (base, good), good))
 
+# A push reduces the total distance to promotion. Finish one distance at a
+# time so the list of unbuilt slices never spans the whole four-pawn layout.
+def distances(n: Nat, +total: U32, +ps: Plan.Patterns, +w: Nat, +gs: I.Groups, +lower: B.Book, current: B.Book) -> B.Book:
+  match n:
+    case 0n: current
+    case 1n+j:
+      distances(j, U32.inc(total), ps, w, gs, lower, fill(Plan.layer(ps, total, []), w, gs, lower, current))
+
+def distances_good(+n: Nat, +total: U32, +ps: Plan.Patterns, +w: Nat, +gs: I.Groups, +lower: B.Book, +current: B.Book,
+                   +base: B.Good(lower), good: B.Good(current)) -> B.Good(distances(n, total, ps, w, gs, lower, current)):
+  match n:
+    case 0n: good
+    case 1n++j:
+      +ls = Plan.layer(ps, total, [])
+      distances_good(j, U32.inc(total), ps, w, gs, lower, fill(ls, w, gs, lower, current), base, filled(ls, w, gs, lower, current, base, good))
+
 def side(limit: Nat, +c: M.Class, +first_white: Bool, lower: B.Book) -> B.Book:
   +gs = I.groups(c, first_white)
-  fill(Plan.layouts(Plan.colors(c, first_white)), Nat.min(limit, I.width(gs)), gs, lower, B.Empty{})
+  +n = Plan.pawns(c)
+  distances(Plan.distance_count(n), U32.from_nat(n), Plan.patterns(Plan.colors(c, first_white)), Nat.min(limit, I.width(gs)), gs, lower, B.Empty{})
 
 def side_good(+limit: Nat, +c: M.Class, +first_white: Bool, +lower: B.Book, good: B.Good(lower)) -> B.Good(side(limit, c, first_white, lower)):
   +gs = I.groups(c, first_white)
-  filled(Plan.layouts(Plan.colors(c, first_white)), Nat.min(limit, I.width(gs)), gs, lower, B.Empty{}, good, Unit{})
+  +n = Plan.pawns(c)
+  distances_good(Plan.distance_count(n), U32.from_nat(n), Plan.patterns(Plan.colors(c, first_white)), Nat.min(limit, I.width(gs)), gs, lower, B.Empty{}, good, Unit{})
 
-def build(+limit: Nat, +c: M.Class, +lower: B.Book) -> B.Book:
-  white black = side(limit, c, True{}, lower) side(limit, c, False{}, lower)
-  B.union(white, black)
+def symmetric(c: M.Class) -> Bool:
+  match c:
+    case M.Versus{a, b}: Cmp.is_eq(M.order(a, b))
 
-def built(+limit: Nat, +c: M.Class, +lower: B.Book, +good: B.Good(lower)) -> B.Good(build(limit, c, lower)):
-  B.union_good(side(limit, c, True{}, lower), side(limit, c, False{}, lower), side_good(limit, c, True{}, lower, good), side_good(limit, c, False{}, lower, good))
+def orientations(same: Bool, +limit: Nat, +c: M.Class, +lower: B.Book) -> B.Book:
+  match same:
+    case True{}: side(limit, c, True{}, lower)
+    case False{}:
+      white black = side(limit, c, True{}, lower) side(limit, c, False{}, lower)
+      B.union(white, black)
+
+def orientations_good(+same: Bool, +limit: Nat, +c: M.Class, +lower: B.Book, +good: B.Good(lower)) -> B.Good(orientations(same, limit, c, lower)):
+  match same:
+    case True{}: side_good(limit, c, True{}, lower, good)
+    case False{}: B.union_good(side(limit, c, True{}, lower), side(limit, c, False{}, lower),
+      side_good(limit, c, True{}, lower, good), side_good(limit, c, False{}, lower, good))
+
+def build(limit: Nat, +c: M.Class, lower: B.Book) -> B.Book:
+  orientations(symmetric(c), limit, c, lower)
+
+def built(+limit: Nat, +c: M.Class, +lower: B.Book, good: B.Good(lower)) -> B.Good(build(limit, c, lower)):
+  orientations_good(symmetric(c), limit, c, lower, good)
 
 def smaller(f: A.Family, four: Nat, three: Nat, +b: B.Book) -> B.Book:
   match f:
@@ -97,29 +131,29 @@ def smaller_good(+f: A.Family, +four: Nat, +three: Nat, +b: B.Book, +good: B.Goo
     case A.Four{+pair}: Lower.pairs_good([pair], four, b, b, good, good)
     case A.Pawns{+pair}: Lower.filled(Small.layouts(Small.group(pair)), four, B.Empty{}, b, Unit{}, good)
 
-def dependency(five: Bool, limit: Nat, four: Nat, three: Nat, c: M.Class, +b: B.Book) -> B.Book:
-  match five:
-    case False{}: smaller(Family.family(c), four, three, b)
-    case True{}: B.union(build(limit, c, b), b)
+def dependency(small: Bool, limit: Nat, four: Nat, three: Nat, c: M.Class, +b: B.Book) -> B.Book:
+  match small:
+    case True{}: smaller(Family.family(c), four, three, b)
+    case False{}: B.union(build(limit, c, b), b)
 
-def dependency_good(+five: Bool, +limit: Nat, +four: Nat, +three: Nat, +c: M.Class, +b: B.Book, +good: B.Good(b)) ->
-    B.Good(dependency(five, limit, four, three, c, b)):
-  match five:
-    case False{}: smaller_good(Family.family(c), four, three, b, good)
-    case True{}: B.union_good(build(limit, c, b), b, built(limit, c, b, good), good)
+def dependency_good(+small: Bool, +limit: Nat, +four: Nat, +three: Nat, +c: M.Class, +b: B.Book, +good: B.Good(b)) ->
+    B.Good(dependency(small, limit, four, three, c, b)):
+  match small:
+    case True{}: smaller_good(Family.family(c), four, three, b, good)
+    case False{}: B.union_good(build(limit, c, b), b, built(limit, c, b, good), good)
 
 def prepare(cs: Plan.Classes, +limit: Nat, +four: Nat, +three: Nat, b: B.Book) -> B.Book:
   match cs:
     case Nil{}: b
-    case +c <> rest: prepare(rest, limit, four, three, dependency(Nat.is_eq(M.piece_count(c), 5n), limit, four, three, c, b))
+    case +c <> rest: prepare(rest, limit, four, three, dependency(Family.small_size(M.piece_count(c)), limit, four, three, c, b))
 
 def prepared(+cs: Plan.Classes, +limit: Nat, +four: Nat, +three: Nat, +b: B.Book, good: B.Good(b)) ->
     B.Good(prepare(cs, limit, four, three, b)):
   match cs:
     case Nil{}: good
     case +c <> +rest:
-      +five = Nat.is_eq(M.piece_count(c), 5n)
-      prepared(rest, limit, four, three, dependency(five, limit, four, three, c, b), dependency_good(five, limit, four, three, c, b, good))
+      +small = Family.small_size(M.piece_count(c))
+      prepared(rest, limit, four, three, dependency(small, limit, four, three, c, b), dependency_good(small, limit, four, three, c, b, good))
 
 def generate(+limit: Nat, four: Nat, three: Nat, +material: M.Class) -> B.Book:
   build(limit, material, prepare(Plan.dependencies(material), limit, four, three, B.Empty{}))
@@ -138,3 +172,9 @@ def correct(+limit: Nat, +four: Nat, +three: Nat, +material: M.Class, +p: C.Posi
     {Lower.answer(_, t, p) == Some{V.value(p)} : Maybe<L.WDL>}
   Equal.cong(L.WDL, Maybe<L.WDL>, v => Some{v}, Lower.score(t, p, C.clock(p)), V.value(p),
     Lower.score_correct(t, p, C.clock(p), {==}, generated(limit, four, three, material)))
+
+def full(+c: M.Class) -> B.Book: generate(I.max_width(c), 25n, 20n, c)
+
+def full_correct(+c: M.Class, +p: C.Position, root: A.Playable(c, p)) ->
+    {probe(c, full(c), p) == Some{V.value(p)} : Maybe<L.WDL>}:
+  correct(I.max_width(c), 25n, 20n, c, p, root)

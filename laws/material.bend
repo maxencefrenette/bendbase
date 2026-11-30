@@ -17,7 +17,7 @@ def piece_count(c: Class) -> Nat:
   match c:
     case Versus{a, b}: 2n+(extras(a) + extras(b) : Nat)
 
-def supported_size(n: Nat) -> Bool: (n <= 5n : Nat)
+def supported_size(n: Nat) -> Bool: (n <= 6n : Nat)
 
 def supported(c: Class) -> Bool:
   supported_size(piece_count(c))

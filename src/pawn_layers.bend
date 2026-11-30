@@ -21,19 +21,19 @@ def describe(+w: Nat, +s: I.Layout, cache: B.Stock, +p: C.Position, +xs: E.Rows)
   +empty = L.no_moves(xs)
   Graph.Vertex{Bool.not(empty), L.in_check(p) && empty, D.edges(w, s, cache, xs)}
 
-def vertex(+w: Nat, +s: I.Layout, ep: U32, cache: B.Stock, +k: U32, on: Bool) -> Graph.Graph:
+def vertex(+w: Nat, +s: I.Layout, ep: U32, cache: B.Stock, +k: Nat, on: Bool) -> Graph.Graph:
   match on:
     case False{}: Graph.Outside{}
     case True{}:
       +p = I.position(s, k, ep, 0n)
       describe(w, s, cache, p, V.moves(p))
 
-def graph(n: Nat, +bit: U32, +prefix: U32, +w: Nat, +s: I.Layout, +ep: U32, +cache: B.Stock) -> Graph.Graph:
+def graph(n: Nat, +bit: Nat, +prefix: Nat, +w: Nat, +s: I.Layout, +ep: U32, +cache: B.Stock) -> Graph.Graph:
   match n:
     case 0n: vertex(w, s, ep, cache, prefix, I.enabled(s, prefix))
     case 1n++d:
-      +next = U32.shl(bit)
-      left right = graph(d, next, prefix, w, s, ep, cache) graph(d, next, U32.or(prefix, bit), w, s, ep, cache)
+      +next = Nat.add(bit, bit)
+      left right = graph(d, next, prefix, w, s, ep, cache) graph(d, next, Nat.add(prefix, bit), w, s, ep, cache)
       Graph.Partition{left, right}
 
 def node(+h: Nat, +prev: T.Table, live: Bool, mate: Bool, edges: Four.Edges) -> L.WDL:
@@ -52,7 +52,7 @@ def layers(n: Nat, +h: Nat, +g: Graph.Graph) -> T.Table:
     case 0n: T.Uniform{L.Draw{}}
     case 1n+f: sweep(h, layers(f, 1n+h, g), g)
 
-def large(+s: I.Layout, +k: U32, +ep: U32, +h: Nat, yes: {I.enabled(s, k) == True{} : Bool}) ->
+def large(+s: I.Layout, +k: Nat, +ep: U32, +h: Nat, yes: {I.enabled(s, k) == True{} : Bool}) ->
     {PV.legacy(W.pieces(I.position(s, k, ep, h))) == False{} : Bool}:
   +small = PV.legacy(W.pieces(I.position(s, k, 64, 0n)))
   Graph.not_true(small, K.and_right(I.distinct(s, k), Bool.not(small), yes))
@@ -87,7 +87,7 @@ def node_correct(+w: Nat, +s: I.Layout, +cache: B.Stock, +p: C.Position, +xs: E.
   %eq : {Three.select_score(on, Nat.is_lt(h, 100n), mate, u => v) == V.select(Bool.not(_), q, u => D.best(V.moves(q), L.Loss{})) : L.WDL}
   Three.select_correct(on, Nat.is_lt(h, 100n), mate, q, v, D.best(V.moves(q), L.Loss{}), Three.terminal_clock(p, h, empty, eq), steps)
 
-def vertex_correct(+on: Bool, +w: Nat, +s: I.Layout, +ep: U32, +cache: B.Stock, +k: U32, +h: Nat, +prev: T.Table,
+def vertex_correct(+on: Bool, +w: Nat, +s: I.Layout, +ep: U32, +cache: B.Stock, +k: Nat, +h: Nat, +prev: T.Table,
     +yes: {I.enabled(s, k) == on : Bool}, under: {Nat.is_lt(h, 100n) == True{} : Bool}, valid: B.Valid(w, s, 64, 1n+h, prev), good: B.Sound(cache)) ->
     {sweep(h, prev, vertex(w, s, ep, cache, k, on)) == T.Uniform{B.slot(s, ep, h, k)} : T.Table}:
   match on:
@@ -103,19 +103,19 @@ def vertex_correct(+on: Bool, +w: Nat, +s: I.Layout, +ep: U32, +cache: B.Stock, 
       Equal.cong(L.WDL, T.Table, v => T.Uniform{v}, node(h, prev, Bool.not(L.no_moves(xs)), L.in_check(p) && L.no_moves(xs), D.edges(w, s, cache, xs)),
         PV.value(q), node_correct(w, s, cache, p, xs, h, prev, large(s, k, ep, h, yes), under, G.fast_moves(p, h, 64n), valid, good))
 
-def swept(+n: Nat, +bit: U32, +prefix: U32, +w: Nat, +s: I.Layout, +ep: U32, +cache: B.Stock, +h: Nat, +prev: T.Table,
+def swept(+n: Nat, +bit: Nat, +prefix: Nat, +w: Nat, +s: I.Layout, +ep: U32, +cache: B.Stock, +h: Nat, +prev: T.Table,
           +under: {Nat.is_lt(h, 100n) == True{} : Bool}, +valid: B.Valid(w, s, 64, 1n+h, prev), +good: B.Sound(cache)) ->
     T.Good(B.slot(s, ep, h), n, bit, prefix, sweep(h, prev, graph(n, bit, prefix, w, s, ep, cache))):
   match n:
     case 0n: vertex_correct(I.enabled(s, prefix), w, s, ep, cache, prefix, h, prev, {==}, under, valid, good)
     case 1n++d:
-      +next = U32.shl(bit)
-      +right = U32.or(prefix, bit)
+      +next = Nat.add(bit, bit)
+      +right = Nat.add(prefix, bit)
       T.children(B.slot(s, ep, h), d, bit, prefix, sweep(h, prev, graph(d, next, prefix, w, s, ep, cache)),
         sweep(h, prev, graph(d, next, right, w, s, ep, cache)), swept(d, next, prefix, w, s, ep, cache, h, prev, under, valid, good),
         swept(d, next, right, w, s, ep, cache, h, prev, under, valid, good))
 
-def boundary(+s: I.Layout, +k: U32, +h: Nat, +on: Bool, yes: {I.enabled(s, k) == on : Bool}, past: {Nat.is_lt(h, 100n) == False{} : Bool}) ->
+def boundary(+s: I.Layout, +k: Nat, +h: Nat, +on: Bool, yes: {I.enabled(s, k) == on : Bool}, past: {Nat.is_lt(h, 100n) == False{} : Bool}) ->
     {L.Draw{} == Four.stored(on, u => PV.value(I.position(s, k, 64, h))) : L.WDL}:
   match on:
     case False{}: {==}
@@ -128,11 +128,11 @@ def boundary(+s: I.Layout, +k: U32, +h: Nat, +on: Bool, yes: {I.enabled(s, k) ==
         {L.Draw{} == PV.decide(False{}, _, p, u => PV.run(f, V.moves(p), L.Loss{}, PV.Fold{})) : L.WDL}
       {==}
 
-def cutoff(+n: Nat, +bit: U32, +prefix: U32, +s: I.Layout, +h: Nat, +past: {Nat.is_lt(h, 100n) == False{} : Bool}) ->
+def cutoff(+n: Nat, +bit: Nat, +prefix: Nat, +s: I.Layout, +h: Nat, +past: {Nat.is_lt(h, 100n) == False{} : Bool}) ->
     T.Good(B.slot(s, 64, h), n, bit, prefix, T.Uniform{L.Draw{}}):
   match n:
     case 0n: Equal.cong(L.WDL, T.Table, v => T.Uniform{v}, L.Draw{}, B.slot(s, 64, h, prefix), boundary(s, prefix, h, I.enabled(s, prefix), {==}, past))
-    case 1n++d: (cutoff(d, U32.shl(bit), prefix, s, h, past), cutoff(d, U32.shl(bit), U32.or(prefix, bit), s, h, past))
+    case 1n++d: (cutoff(d, Nat.add(bit, bit), prefix, s, h, past), cutoff(d, Nat.add(bit, bit), Nat.add(prefix, bit), s, h, past))
 
 def horizon(n: Nat, +h: Nat) -> Bool:
   match n:
@@ -140,10 +140,10 @@ def horizon(n: Nat, +h: Nat) -> Bool:
     case 1n+f: Nat.is_lt(h, 100n) && horizon(f, 1n+h)
 
 def iterated(+n: Nat, +h: Nat, +w: Nat, +s: I.Layout, +cache: B.Stock, +fits: {horizon(n, h) == True{} : Bool}, +good: B.Sound(cache)) ->
-    B.Valid(w, s, 64, h, layers(n, h, graph(w, 1, 0, w, s, 64, cache))):
+    B.Valid(w, s, 64, h, layers(n, h, graph(w, 1n, 0n, w, s, 64, cache))):
   match n:
-    case 0n: cutoff(w, 1, 0, s, h, Graph.not_true(Nat.is_lt(h, 100n), fits))
+    case 0n: cutoff(w, 1n, 0n, s, h, Graph.not_true(Nat.is_lt(h, 100n), fits))
     case 1n++f:
       below = K.and_left(Nat.is_lt(h, 100n), horizon(f, 1n+h), fits)
       tail = K.and_right(Nat.is_lt(h, 100n), horizon(f, 1n+h), fits)
-      swept(w, 1, 0, w, s, 64, cache, h, layers(f, 1n+h, graph(w, 1, 0, w, s, 64, cache)), below, iterated(f, 1n+h, w, s, cache, tail, good), good)
+      swept(w, 1n, 0n, w, s, 64, cache, h, layers(f, 1n+h, graph(w, 1n, 0n, w, s, 64, cache)), below, iterated(f, 1n+h, w, s, cache, tail, good), good)

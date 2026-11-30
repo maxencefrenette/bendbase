@@ -30,6 +30,15 @@ def width(layout: Layout) -> Nat:
 def pawn_id(w: Bool, s: U32) -> U32:
   U32.or(s, C.choose(w, 64, 0))
 
+# Officer tokens occupy 0..7, below every legal pawn square.
+def officer_id(w: Bool, x: A.Piece) -> U32:
+  U32.or(C.choose(w, 4, 0), A.piece_id(x))
+
+def token(+w: Bool, s: U32, k: C.KindOfMan) -> U32:
+  match k:
+    case C.Pawn{}: pawn_id(w, s)
+    case x: officer_id(w, A.officer(x))
+
 # Bits 0..6 identify the first pawn, 7..13 the second man, 14..15 the layout.
 def id(layout: Layout) -> U32:
   match layout:
@@ -86,12 +95,13 @@ def second_ep(layout: Layout) -> U32:
     case WithPawn{_, _, w, s}: target(w, s)
     case _: 64
 
-# Scan at most three non-kings. An unrecognized board takes the exact evaluator.
+# Four non-kings need only their colored tokens to identify the slice.
 type Men is Data:
   Empty{}
   One{w: Bool, square: U32, kind: C.KindOfMan}
   Two{w: Bool, square: U32, kind: C.KindOfMan, v: Bool, other: U32, second: C.KindOfMan}
   Three{w: Bool, square: U32, kind: C.KindOfMan, v: Bool, other: U32, second: C.KindOfMan, u: Bool, last: U32, third: C.KindOfMan}
+  Four{a: U32, b: U32, c: U32, d: U32}
   Many{}
 
 def add(w: Bool, s: U32, k: C.KindOfMan, men: Men) -> Men:
@@ -99,6 +109,7 @@ def add(w: Bool, s: U32, k: C.KindOfMan, men: Men) -> Men:
     case Empty{}: One{w, s, k}
     case One{v, d, j}: Two{w, s, k, v, d, j}
     case Two{v, d, j, u, e, l}: Three{w, s, k, v, d, j, u, e, l}
+    case Three{v, d, j, u, e, l, t, f, m}: Four{token(w, s, k), token(v, d, j), token(u, e, l), token(t, f, m)}
     case _: Many{}
 
 def men(b: C.Board, +s: U32) -> Men:

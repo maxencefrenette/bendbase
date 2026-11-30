@@ -10,8 +10,8 @@ import ./three_man_index.bend as Three
 import ./three_man_graph.bend as G
 import ./move_exact.bend as E
 
-def quiet(+width: Nat, +s: I.Layout, +q: C.Position, +k: U32, on: Bool,
-          eq: Maybe<&2, {G.clocked(q, 0n) == I.position(s, T.address(width, 1, 0, k), 64, 0n) : C.Position}>, tail: D.Edges) -> D.Edges:
+def quiet(+width: Nat, +s: I.Layout, +q: C.Position, +k: Nat, on: Bool,
+          eq: Maybe<&2, {G.clocked(q, 0n) == I.position(s, T.address(width, 1n, 0n, k), 64, 0n) : C.Position}>, tail: D.Edges) -> D.Edges:
   match on eq:
     case True{} Some{_}: D.prepend(k, tail)
     case _ _: D.Other{q, False{}, tail}
@@ -22,7 +22,7 @@ def edges(+w: Nat, +s: I.Layout, +cache: B.Stock, xs: E.Rows) -> D.Edges:
     case C.Played{_, +p, True{}} <> tail: D.Fixed{B.reset(cache, p), edges(w, s, cache, tail)}
     case C.Played{_, +p, False{}} <> tail:
       +k = I.key(s, p)
-      +a = T.address(w, 1, 0, k)
+      +a = T.address(w, 1n, 0n, k)
       +decoded = I.position(s, a, 64, 0n)
       quiet(w, s, p, k, I.usable(s, a, decoded), Three.same(G.clocked(p, 0n), decoded), edges(w, s, cache, tail))
 
@@ -32,26 +32,26 @@ def fallback(+unused: Nat, +p: C.Position) -> L.WDL:
 def evaluate(+h: Nat, +prev: T.Table, xs: D.Edges, acc: L.WDL) -> L.WDL:
   D.evaluate_with(~fallback, 0n, h, prev, xs, acc)
 
-def same_time(+p: C.Position, +s: I.Layout, +k: U32, +h: Nat,
+def same_time(+p: C.Position, +s: I.Layout, +k: Nat, +h: Nat,
               same: {G.clocked(p, 0n) == I.position(s, k, 64, 0n) : C.Position}) ->
     {G.clocked(p, h) == I.position(s, k, 64, h) : C.Position}:
   %G.clock_twice(p, 0n, h) : {_ == I.position(s, k, 64, h) : C.Position}
   %Equal.sym(C.Position, G.clocked(p, 0n), I.position(s, k, 64, 0n), same) : {G.clocked(_, h) == I.position(s, k, 64, h) : C.Position}
   {==}
 
-def quiet_value(+w: Nat, +s: I.Layout, +k: U32, +q: C.Position, +h: Nat, +prev: T.Table,
-    valid: B.Valid(w, s, 64, 1n+h, prev), yes: {I.enabled(s, T.address(w, 1, 0, k)) == True{} : Bool},
-    same: {G.clocked(q, 0n) == I.position(s, T.address(w, 1, 0, k), 64, 0n) : C.Position}) ->
+def quiet_value(+w: Nat, +s: I.Layout, +k: Nat, +q: C.Position, +h: Nat, +prev: T.Table,
+    valid: B.Valid(w, s, 64, 1n+h, prev), yes: {I.enabled(s, T.address(w, 1n, 0n, k)) == True{} : Bool},
+    same: {G.clocked(q, 0n) == I.position(s, T.address(w, 1n, 0n, k), 64, 0n) : C.Position}) ->
     {T.read(prev, k) == V.value(G.clocked(q, 1n+h)) : L.WDL}:
-  +a = T.address(w, 1, 0, k)
+  +a = T.address(w, 1n, 0n, k)
   %Equal.sym(C.Position, G.clocked(q, 1n+h), I.position(s, a, 64, 1n+h), same_time(q, s, a, 1n+h, same)) : {T.read(prev, k) == V.value(_) : L.WDL}
   Equal.trans(L.WDL, T.read(prev, k), B.slot(s, 64, 1n+h, a), V.value(I.position(s, a, 64, 1n+h)),
-    T.correct(B.slot(s, 64, 1n+h), w, 1, 0, prev, k, valid), B.active(s, 64, 1n+h, a, yes))
+    T.correct(B.slot(s, 64, 1n+h), w, 1n, 0n, prev, k, valid), B.active(s, 64, 1n+h, a, yes))
 
-def quiet_correct(+w: Nat, +s: I.Layout, +q: C.Position, +k: U32, +on: Bool,
-    +eq: Maybe<&2, {G.clocked(q, 0n) == I.position(s, T.address(w, 1, 0, k), 64, 0n) : C.Position}>,
+def quiet_correct(+w: Nat, +s: I.Layout, +q: C.Position, +k: Nat, +on: Bool,
+    +eq: Maybe<&2, {G.clocked(q, 0n) == I.position(s, T.address(w, 1n, 0n, k), 64, 0n) : C.Position}>,
     +tail: D.Edges, +acc: L.WDL, +h: Nat, +prev: T.Table,
-    yes: {I.enabled(s, T.address(w, 1, 0, k)) == on : Bool}, valid: B.Valid(w, s, 64, 1n+h, prev)) ->
+    yes: {I.enabled(s, T.address(w, 1n, 0n, k)) == on : Bool}, valid: B.Valid(w, s, 64, 1n+h, prev)) ->
     {evaluate(h, prev, quiet(w, s, q, k, on, eq, tail), acc) == evaluate(h, prev, tail, L.better(acc, L.flip(V.value(G.clocked(q, 1n+h))))) : L.WDL}:
   match on eq:
     case True{} Some{e}:
@@ -74,7 +74,7 @@ def edge_step(+w: Nat, +s: I.Layout, +cache: B.Stock, +r: C.MoveResult, +xs: E.R
         B.reset(cache, q), V.value(G.clocked(q, 0n)), B.reset_correct(cache, q, good))
     case C.Played{_, +q, False{}}:
       +k = I.key(s, q)
-      +a = T.address(w, 1, 0, k)
+      +a = T.address(w, 1n, 0n, k)
       quiet_correct(w, s, q, k, I.enabled(s, a), Three.same(G.clocked(q, 0n), I.position(s, a, 64, 0n)),
         edges(w, s, cache, xs), acc, h, prev, {==}, valid)
 
