@@ -5,8 +5,25 @@ import ./bare_board.bend as B
 import ./material_weight.bend as W
 import ./kvk_move.bend as Move
 
-# Read the two armies in piece order. The size bound leaves at most two
-# non-kings, so selecting a table needs at most two removals.
+# These are the sizes handled by the zero-, one- and two-extra-man tables.
+def small_size(n: Nat) -> Bool:
+  match n:
+    case 2n: True{}
+    case 3n: True{}
+    case 4n: True{}
+    case _: False{}
+
+def split_size(+n: Nat) -> {M.supported_size(n) == (small_size(n) || Nat.is_eq(n, 5n)) : Bool}:
+  match n:
+    case 0n: {==}
+    case 1n: {==}
+    case 2n: {==}
+    case 3n: {==}
+    case 4n: {==}
+    case 5n: {==}
+    case 6n+_: {==}
+
+# Read the two armies in piece order, removing one non-king at a time.
 type Removal is Data:
   Empty{}
   Take{first_side: Bool, piece: A.Partner, rest: M.Class}
@@ -119,31 +136,31 @@ def counted(+w: Bool, +x: A.Partner, +c: M.Class) -> {M.piece_count(put(w, x, c)
 
 # Each removal spends one slot from the original piece-count bound.
 def after_put(+used: Nat, +w: Bool, +x: A.Partner, +c: M.Class,
-    size: {M.supported_size(Nat.add(used, M.piece_count(put(w, x, c)))) == True{} : Bool}) ->
-    {M.supported_size(Nat.add(used, 1n+M.piece_count(c))) == True{} : Bool}:
-  %counted(w, x, c) : {M.supported_size(Nat.add(used, _)) == True{} : Bool}
+    size: {small_size(Nat.add(used, M.piece_count(put(w, x, c)))) == True{} : Bool}) ->
+    {small_size(Nat.add(used, 1n+M.piece_count(c))) == True{} : Bool}:
+  %counted(w, x, c) : {small_size(Nat.add(used, _)) == True{} : Bool}
   size
 
-def removal_size(+used: Nat, +c: M.Class, size: {M.supported_size(Nat.add(used, M.piece_count(c))) == True{} : Bool}) ->
-    {M.supported_size(Nat.add(used, M.piece_count(restore(remove(c))))) == True{} : Bool}:
-  %Equal.sym(M.Class, restore(remove(c)), c, restored(c)) : {M.supported_size(Nat.add(used, M.piece_count(_))) == True{} : Bool}
+def removal_size(+used: Nat, +c: M.Class, size: {small_size(Nat.add(used, M.piece_count(c))) == True{} : Bool}) ->
+    {small_size(Nat.add(used, M.piece_count(restore(remove(c))))) == True{} : Bool}:
+  %Equal.sym(M.Class, restore(remove(c)), c, restored(c)) : {small_size(Nat.add(used, M.piece_count(_))) == True{} : Bool}
   size
 
-def too_many(+c: M.Class, impossible: {M.supported_size(3n+M.piece_count(c)) == True{} : Bool}) -> Empty:
+def too_many(+c: M.Class, impossible: {small_size(3n+M.piece_count(c)) == True{} : Bool}) -> Empty:
   match c:
     case M.Versus{a, b}: Move.absurd_bool(impossible)
 
-def no_third(+r: Removal, room: {M.supported_size(2n+M.piece_count(restore(r))) == True{} : Bool}) -> {B.material() == restore(r) : M.Class}:
+def no_third(+r: Removal, room: {small_size(2n+M.piece_count(restore(r))) == True{} : Bool}) -> {B.material() == restore(r) : M.Class}:
   match r:
     case Empty{}: {==}
     case Take{+w, +x, +c}:
       Empty.absurd({B.material() == put(w, x, c) : M.Class}, too_many(c, after_put(2n, w, x, c, room)))
 
-def exhausted(+c: M.Class, room: {M.supported_size(2n+M.piece_count(c)) == True{} : Bool}) -> {B.material() == c : M.Class}:
+def exhausted(+c: M.Class, room: {small_size(2n+M.piece_count(c)) == True{} : Bool}) -> {B.material() == c : M.Class}:
   %restored(c) : {B.material() == _ : M.Class}
   no_third(remove(c), removal_size(2n, c, room))
 
-def second_exact(+w: Bool, +x: A.Partner, +r: Removal, room: {M.supported_size(1n+M.piece_count(restore(r))) == True{} : Bool}) ->
+def second_exact(+w: Bool, +x: A.Partner, +r: Removal, room: {small_size(1n+M.piece_count(restore(r))) == True{} : Bool}) ->
     {raw(second(w, x, r)) == put(w, x, restore(r)) : M.Class}:
   match r:
     case Empty{}: {==}
@@ -151,7 +168,7 @@ def second_exact(+w: Bool, +x: A.Partner, +r: Removal, room: {M.supported_size(1
       fits = after_put(1n, v, y, c, room)
       Equal.cong(M.Class, M.Class, t => put(w, x, put(v, y, t)), B.material(), c, exhausted(c, fits))
 
-def men_exact(+r: Removal, room: {M.supported_size(M.piece_count(restore(r))) == True{} : Bool}) ->
+def men_exact(+r: Removal, room: {small_size(M.piece_count(restore(r))) == True{} : Bool}) ->
     {raw(men(r)) == restore(r) : M.Class}:
   match r:
     case Empty{}: {==}
@@ -226,7 +243,7 @@ def normalized(+m: Men) -> Domain(m):
       %at_colors(~table_class, w, x, v, y) : {color(w, v, colors(~raw_class, x, y)) == _ : M.Class}
       Equal.cong(ColorAssignments, M.Class, color(w, v), colors(~raw_class, x, y), colors(~table_class, x, y), pair_colors(x, y))
 
-def classified(+c: M.Class, room: {M.supported_size(M.piece_count(c)) == True{} : Bool}) -> {M.canonical(c) == A.domain(family(c)) : M.Class}:
+def classified(+c: M.Class, room: {small_size(M.piece_count(c)) == True{} : Bool}) -> {M.canonical(c) == A.domain(family(c)) : M.Class}:
   +r = remove(c)
   encoded = Equal.trans(M.Class, raw(men(r)), restore(r), c, men_exact(r, removal_size(0n, c, room)), restored(c))
   %encoded : {M.canonical(_) == A.domain(select(men(r))) : M.Class}

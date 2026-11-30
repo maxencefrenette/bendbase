@@ -1,8 +1,8 @@
 import Base
 import ../laws/laws.bend as L
-import ../laws/material.bend as M
 import ../laws/move_rules.bend as C
 import ./pawn_index.bend as I
+import ./table_layout.bend as Plane
 import ./pawn_cache.bend as B
 import ./pawn_layers.bend as S
 import ./pawn_schedule.bend as Plan
@@ -21,34 +21,34 @@ def plane(+w: Nat, +s: I.Layout, +ep: U32, cache: B.Stock, prev: T.Table, curren
   match on:
     case False{}: current
     case True{}:
-      t = S.sweep(0n, prev, S.graph(w, 1, 0, w, s, ep, cache))
-      B.insert(24n, B.slice_key(s, ep), B.Slice{w, s, ep, t}, current)
+      t = S.sweep(0n, prev, S.graph(w, 1, 0, w, Plane.FixedPawns{s}, ep, cache))
+      B.insert(24n, B.slice_key(s, ep), B.Slice{w, Plane.FixedPawns{s}, ep, t}, current)
 
 def plane_good(+w: Nat, +s: I.Layout, +ep: U32, +cache: B.Stock, +prev: T.Table, +current: B.Book, +on: Bool,
-               stock: B.Sound(cache), valid: B.Valid(w, s, 64, 1n, prev), good: B.Good(current)) -> B.Good(plane(w, s, ep, cache, prev, current, on)):
+               stock: B.Sound(cache), valid: B.Valid(w, Plane.FixedPawns{s}, 64, 1n, prev), good: B.Good(current)) -> B.Good(plane(w, s, ep, cache, prev, current, on)):
   match on:
     case False{}: good
     case True{}:
-      +t = S.sweep(0n, prev, S.graph(w, 1, 0, w, s, ep, cache))
-      B.inserted(24n, B.slice_key(s, ep), B.Slice{w, s, ep, t}, current, S.swept(w, 1, 0, w, s, ep, cache, 0n, prev, {==}, valid, stock), good)
+      +t = S.sweep(0n, prev, S.graph(w, 1, 0, w, Plane.FixedPawns{s}, ep, cache))
+      B.inserted(24n, B.slice_key(s, ep), B.Slice{w, Plane.FixedPawns{s}, ep, t}, current, S.swept(w, 1, 0, w, Plane.FixedPawns{s}, ep, cache, 0n, prev, {==}, valid, stock), good)
 
 def slice(+w: Nat, +s: I.Layout, +cache: B.Stock, current: B.Book) -> B.Book:
-  +g = S.graph(w, 1, 0, w, s, 64, cache)
+  +g = S.graph(w, 1, 0, w, Plane.FixedPawns{s}, 64, cache)
   +prev = S.layers(99n, 1n, g)
-  normal = B.insert(24n, B.slice_key(s, 64), B.Slice{w, s, 64, S.sweep(0n, prev, g)}, current)
+  normal = B.insert(24n, B.slice_key(s, 64), B.Slice{w, Plane.FixedPawns{s}, 64, S.sweep(0n, prev, g)}, current)
   +a = I.first_ep(s)
   +b = I.second_ep(s)
   first = plane(w, s, a, cache, prev, normal, U32.is_ne(a, 64))
   plane(w, s, b, cache, prev, first, U32.is_ne(b, 64) && U32.is_ne(a, b))
 
 def slice_good(+w: Nat, +s: I.Layout, +cache: B.Stock, +current: B.Book, +stock: B.Sound(cache), good: B.Good(current)) -> B.Good(slice(w, s, cache, current)):
-  +g = S.graph(w, 1, 0, w, s, 64, cache)
+  +g = S.graph(w, 1, 0, w, Plane.FixedPawns{s}, 64, cache)
   +prev = S.layers(99n, 1n, g)
-  +valid = S.iterated(99n, 1n, w, s, cache, {==}, stock)
+  +valid = S.iterated(99n, 1n, w, Plane.FixedPawns{s}, cache, {==}, stock)
   +t = S.sweep(0n, prev, g)
-  +e = {B.Slice{w, s, 64, t} : B.Entry}
+  +e = {B.Slice{w, Plane.FixedPawns{s}, 64, t} : B.Entry}
   +normal = B.insert(24n, B.slice_key(s, 64), e, current)
-  ng = B.inserted(24n, B.slice_key(s, 64), e, current, S.swept(w, 1, 0, w, s, 64, cache, 0n, prev, {==}, valid, stock), good)
+  ng = B.inserted(24n, B.slice_key(s, 64), e, current, S.swept(w, 1, 0, w, Plane.FixedPawns{s}, 64, cache, 0n, prev, {==}, valid, stock), good)
   +a = I.first_ep(s)
   +b = I.second_ep(s)
   +first = plane(w, s, a, cache, prev, normal, U32.is_ne(a, 64))
@@ -159,17 +159,11 @@ def generated(+width: Nat, +four_width: Nat, +three_width: Nat, +p: A.PawnEnding
   +lower_tables = groups(deps, width, promoted)
   B.roots_good(16n, fill(Plan.layouts(g), width, lower_tables, B.Empty{}), filled(Plan.layouts(g), width, lower_tables, B.Empty{}, groups_good(deps, width, promoted, pg), Unit{}))
 
-def belongs(+pair: A.PawnEnding, p: C.Position) -> Bool:
-  match p:
-    case C.Pos{+b, w, _, _, _}: A.same(M.class_of(b), A.pawn_material(pair)) && Four.admissible(b, w)
+def belongs(pair: A.PawnEnding, p: C.Position) -> Bool:
+  Four.matches(A.pawn_material(pair), Four.admissible, p)
 
 def member(+pair: A.PawnEnding, +p: C.Position, root: A.Playable(A.pawn_material(pair), p)) -> {belongs(pair, p) == True{} : Bool}:
-  match p:
-    case C.Pos{+b, +w, _, _, _}:
-      (cls, ok) = root
-      %Equal.sym(M.Class, M.class_of(b), A.pawn_material(pair), cls) : {A.same(_, A.pawn_material(pair)) && Four.admissible(b, w) == True{} : Bool}
-      %Equal.sym(Bool, A.same(A.pawn_material(pair), A.pawn_material(pair)), True{}, A.reflexive(A.pawn_material(pair))) : {_ && Four.admissible(b, w) == True{} : Bool}
-      Four.admitted(b, w, ok)
+  Four.class_member(A.pawn_material(pair), p, root)
 
 def score(b: B.Book, +p: C.Position, h: Nat) -> L.WDL:
   match h:

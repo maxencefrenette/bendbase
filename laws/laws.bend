@@ -95,7 +95,7 @@ def admissible(p: Chess.Position) -> Bool:
 
 # Both kings count. Castling rights, en passant and the clock carry into play.
 def Covered(+p: Chess.Position) -> Type:
-  {Material.supported_size(Material.piece_count(material_of(p))) == True{} : Bool} &
+  {Material.supported(material_of(p)) == True{} : Bool} &
   {admissible(p) == True{} : Bool}
 
 law optimal_play:

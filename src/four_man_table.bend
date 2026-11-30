@@ -131,22 +131,36 @@ def admitted(+b: C.Board, +w: Bool, yes: {M.admissible(b, w) == True{} : Bool}) 
     {Nat.is_eq(List.length(&2, C.Cell, b), 64n) && Nat.is_eq(M.king_count(True{}, b), 1n) && Nat.is_eq(M.king_count(False{}, b), 1n) && M.pawn_ranks(b, 0) && _ == True{} : Bool}
   yes
 
-def belongs(+pair: A.Pairing, valid: @+board:C.Board -> Bool -> Bool, p: C.Position) -> Bool:
+def valid_board(valid: @+board:C.Board -> Bool -> Bool, p: C.Position) -> Bool:
   match p:
-    case C.Pos{+board, w, _, _, _}: A.same(M.class_of(board), A.material(pair)) && valid(board, w)
+    case C.Pos{board, w, _, _, _}: valid(board, w)
+
+def matches(material: M.Class, valid: @+board:C.Board -> Bool -> Bool, +p: C.Position) -> Bool:
+  A.same(M.canonical(L.material_of(p)), material) && valid_board(valid, p)
+
+def belongs(pair: A.Pairing, valid: @+board:C.Board -> Bool -> Bool, p: C.Position) -> Bool:
+  matches(A.material(pair), valid, p)
+
+def matched_on(+material: M.Class, +b: C.Board, +ok: Bool,
+               cls: {M.class_of(b) == material : M.Class}, valid: {ok == True{} : Bool}) ->
+    {A.same(M.class_of(b), material) && ok == True{} : Bool}:
+  %Equal.sym(M.Class, M.class_of(b), material, cls) : {A.same(_, material) && ok == True{} : Bool}
+  %Equal.sym(Bool, A.same(material, material), True{}, A.reflexive(material)) : {_ && ok == True{} : Bool}
+  valid
 
 def member_on(+pair: A.Pairing, valid: @+board:C.Board -> Bool -> Bool, +b: C.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat,
               cls: {M.class_of(b) == A.material(pair) : M.Class}, admitted: {valid(b, w) == True{} : Bool}) ->
     {belongs(pair, valid, C.Pos{b, w, r, ep, h}) == True{} : Bool}:
-  %Equal.sym(M.Class, M.class_of(b), A.material(pair), cls) : {A.same(_, A.material(pair)) && valid(b, w) == True{} : Bool}
-  %Equal.sym(Bool, A.same(A.material(pair), A.material(pair)), True{}, A.reflexive(A.material(pair))) : {_ && valid(b, w) == True{} : Bool}
-  admitted
+  matched_on(A.material(pair), b, valid(b, w), cls, admitted)
+
+def class_member(+material: M.Class, +p: C.Position, root: A.Playable(material, p)) -> {matches(material, admissible, p) == True{} : Bool}:
+  match p:
+    case C.Pos{+b, +w, _, _, _}:
+      (cls, ok) = root
+      matched_on(material, b, admissible(b, w), cls, admitted(b, w, ok))
 
 def member(+pair: A.Pairing, +p: C.Position, root: A.Playable(A.material(pair), p)) -> {belongs(pair, admissible, p) == True{} : Bool}:
-  match p:
-    case C.Pos{+b, +w, +r, +ep, +h}:
-      (cls, ok) = root
-      member_on(pair, admissible, b, w, r, ep, h, cls, admitted(b, w, ok))
+  class_member(A.material(pair), p, root)
 
 def answer(inside: Bool, +width: Nat, +pair: A.Pairing, tables: Tables, +p: C.Position) -> Maybe<L.WDL>:
   match inside:

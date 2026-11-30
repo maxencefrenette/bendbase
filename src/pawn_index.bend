@@ -47,10 +47,12 @@ def extras(layout: Layout, b: C.Board, k: U32) -> C.Board:
     case WithPiece{w, s, owner, kind}: C.put(C.put(b, s, C.Man{w, C.Pawn{}}), Four.square(k, 13n), C.Man{owner, A.kind(kind)})
     case WithPawn{w, s, v, d}: C.put(C.put(b, s, C.Man{w, C.Pawn{}}), d, C.Man{v, C.Pawn{}})
 
-def position(+layout: Layout, +k: U32, ep: U32, h: Nat) -> C.Position:
+def kings(+k: U32) -> C.Board:
   empty = List.replicate(C.Cell, 64n, C.Vacant{})
-  kings = C.put(C.put(empty, Four.square(k, 1n), C.Man{True{}, C.King{}}), Four.square(k, 7n), C.Man{False{}, C.King{}})
-  C.Pos{extras(layout, kings, k), I.bit(k, 1), 0, ep, h}
+  C.put(C.put(empty, Four.square(k, 1n), C.Man{True{}, C.King{}}), Four.square(k, 7n), C.Man{False{}, C.King{}})
+
+def position(+layout: Layout, +k: U32, ep: U32, h: Nat) -> C.Position:
+  C.Pos{extras(layout, kings(k), k), I.bit(k, 1), 0, ep, h}
 
 def clear_of_kings(+s: U32, +k: U32) -> Bool:
   U32.is_ne(s, Four.square(k, 1n)) && U32.is_ne(s, Four.square(k, 7n))
@@ -84,17 +86,19 @@ def second_ep(layout: Layout) -> U32:
     case WithPawn{_, _, w, s}: target(w, s)
     case _: 64
 
-# Scan at most two non-kings. An unrecognized board takes the exact evaluator.
+# Scan at most three non-kings. An unrecognized board takes the exact evaluator.
 type Men is Data:
   Empty{}
   One{w: Bool, square: U32, kind: C.KindOfMan}
   Two{w: Bool, square: U32, kind: C.KindOfMan, v: Bool, other: U32, second: C.KindOfMan}
+  Three{w: Bool, square: U32, kind: C.KindOfMan, v: Bool, other: U32, second: C.KindOfMan, u: Bool, last: U32, third: C.KindOfMan}
   Many{}
 
 def add(w: Bool, s: U32, k: C.KindOfMan, men: Men) -> Men:
   match men:
     case Empty{}: One{w, s, k}
     case One{v, d, j}: Two{w, s, k, v, d, j}
+    case Two{v, d, j, u, e, l}: Three{w, s, k, v, d, j, u, e, l}
     case _: Many{}
 
 def men(b: C.Board, +s: U32) -> Men:

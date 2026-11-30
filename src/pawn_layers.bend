@@ -1,7 +1,7 @@
 import Base
 import ../laws/laws.bend as L
 import ../laws/move_rules.bend as C
-import ./pawn_index.bend as I
+import ./table_layout.bend as I
 import ./pawn_graph.bend as D
 import ./pawn_cache.bend as B
 import ./pawn_value.bend as PV

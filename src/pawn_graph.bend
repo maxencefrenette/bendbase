@@ -1,7 +1,7 @@
 import Base
 import ../laws/laws.bend as L
 import ../laws/move_rules.bend as C
-import ./pawn_index.bend as I
+import ./table_layout.bend as I
 import ./pawn_cache.bend as B
 import ./pawn_value.bend as V
 import ./wdl_trie.bend as T
@@ -21,9 +21,10 @@ def edges(+w: Nat, +s: I.Layout, +cache: B.Stock, xs: E.Rows) -> D.Edges:
     case Nil{}: D.End{}
     case C.Played{_, +p, True{}} <> tail: D.Fixed{B.reset(cache, p), edges(w, s, cache, tail)}
     case C.Played{_, +p, False{}} <> tail:
-      +k = I.mobile(p)
+      +k = I.key(s, p)
       +a = T.address(w, 1, 0, k)
-      quiet(w, s, p, k, I.enabled(s, a), Three.same(G.clocked(p, 0n), I.position(s, a, 64, 0n)), edges(w, s, cache, tail))
+      +decoded = I.position(s, a, 64, 0n)
+      quiet(w, s, p, k, I.usable(s, a, decoded), Three.same(G.clocked(p, 0n), decoded), edges(w, s, cache, tail))
 
 def fallback(+unused: Nat, +p: C.Position) -> L.WDL:
   V.value(p)
@@ -72,7 +73,7 @@ def edge_step(+w: Nat, +s: I.Layout, +cache: B.Stock, +r: C.MoveResult, +xs: E.R
       Equal.cong(L.WDL, L.WDL, v => evaluate(h, prev, edges(w, s, cache, xs), L.better(acc, L.flip(v))),
         B.reset(cache, q), V.value(G.clocked(q, 0n)), B.reset_correct(cache, q, good))
     case C.Played{_, +q, False{}}:
-      +k = I.mobile(q)
+      +k = I.key(s, q)
       +a = T.address(w, 1, 0, k)
       quiet_correct(w, s, q, k, I.enabled(s, a), Three.same(G.clocked(q, 0n), I.position(s, a, 64, 0n)),
         edges(w, s, cache, xs), acc, h, prev, {==}, valid)

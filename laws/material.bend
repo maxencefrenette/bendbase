@@ -17,13 +17,17 @@ def piece_count(c: Class) -> Nat:
   match c:
     case Versus{a, b}: 2n+(extras(a) + extras(b) : Nat)
 
-# Both kings count toward the tablebase size.
+# These sizes admit every material combination, including pawns.
 def supported_size(men: Nat) -> Bool:
   match men:
     case 2n: True{}
     case 3n: True{}
     case 4n: True{}
+    case 5n: True{}
     case _: False{}
+
+def supported(c: Class) -> Bool:
+  supported_size(piece_count(c))
 
 # Put the longer army first, breaking ties by piece counts in Q, R, B, N, P order.
 def then_cmp(c: Cmp, later: Cmp) -> Cmp:

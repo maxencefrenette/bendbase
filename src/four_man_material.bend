@@ -49,6 +49,13 @@ def kind(p: Piece) -> C.KindOfMan:
     case Bishop{}: C.Bishop{}
     case Knight{}: C.Knight{}
 
+def officer(k: C.KindOfMan) -> Piece:
+  match k:
+    case C.Queen{}: Queen{}
+    case C.Rook{}: Rook{}
+    case C.Bishop{}: Bishop{}
+    case _: Knight{}
+
 def piece_id(piece: Piece) -> U32:
   match piece:
     case Queen{}: 0
