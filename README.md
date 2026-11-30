@@ -2,7 +2,7 @@
 
 Chess win/draw/loss (WDL) tablebases in Bend 2. Results are from the viewpoint of the side to move.
 
-The tablebase covers every admissible position with two through five men, counting both kings. There are 110 five-man material classes up to exchanging colors, including 50 with pawns.
+The tablebase covers every admissible position with at most five men, counting both kings. There are 110 five-man material classes up to exchanging colors, including 50 with pawns.
 
 `Material.supported(material)` checks coverage from the piece counts for the two sides in either order. To generate the table for a board, pass its armies directly.
 

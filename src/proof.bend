@@ -549,8 +549,14 @@ def optimal_supported(+p: C.Position, +small: Bool, size: {Family.small_size(M.p
 
 def split_coverage(+n: Nat, covered: {M.supported_size(n) == True{} : Bool}) ->
     {Family.small_size(n) || Nat.is_eq(n, 5n) == True{} : Bool}:
-  %Family.split_size(n) : {_ == True{} : Bool}
-  covered
+  match n:
+    case 0n: {==}
+    case 1n: {==}
+    case 2n: {==}
+    case 3n: {==}
+    case 4n: {==}
+    case 5n: {==}
+    case 6n+_: covered
 
 def Laws.optimal_play(p, domain, below, live):
   (covered, admitted) = domain

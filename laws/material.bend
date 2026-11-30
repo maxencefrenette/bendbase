@@ -17,14 +17,7 @@ def piece_count(c: Class) -> Nat:
   match c:
     case Versus{a, b}: 2n+(extras(a) + extras(b) : Nat)
 
-# These sizes admit every material combination, including pawns.
-def supported_size(men: Nat) -> Bool:
-  match men:
-    case 2n: True{}
-    case 3n: True{}
-    case 4n: True{}
-    case 5n: True{}
-    case _: False{}
+def supported_size(n: Nat) -> Bool: (n <= 5n : Nat)
 
 def supported(c: Class) -> Bool:
   supported_size(piece_count(c))

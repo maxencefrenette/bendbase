@@ -6,22 +6,7 @@ import ./material_weight.bend as W
 import ./kvk_move.bend as Move
 
 # These are the sizes handled by the zero-, one- and two-extra-man tables.
-def small_size(n: Nat) -> Bool:
-  match n:
-    case 2n: True{}
-    case 3n: True{}
-    case 4n: True{}
-    case _: False{}
-
-def split_size(+n: Nat) -> {M.supported_size(n) == (small_size(n) || Nat.is_eq(n, 5n)) : Bool}:
-  match n:
-    case 0n: {==}
-    case 1n: {==}
-    case 2n: {==}
-    case 3n: {==}
-    case 4n: {==}
-    case 5n: {==}
-    case 6n+_: {==}
+def small_size(n: Nat) -> Bool: (n <= 4n : Nat)
 
 # Read the two armies in piece order, removing one non-king at a time.
 type Removal is Data:
