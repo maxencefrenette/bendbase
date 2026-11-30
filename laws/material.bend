@@ -9,12 +9,32 @@ type Side is Data:
 type Class is Data:
   Versus{first: Side, second: Side}
 
-# Each constructor names one material class with a generator.
+# Material classes covered by the tablebase laws, up to swapping colors.
 type Supported is Data:
   KvK{}
   KQvK{}
   KBvK{}
   KNvK{}
+  KQQvK{}
+  KQRvK{}
+  KQBvK{}
+  KQNvK{}
+  KRRvK{}
+  KRBvK{}
+  KRNvK{}
+  KBBvK{}
+  KBNvK{}
+  KNNvK{}
+  KQvKQ{}
+  KQvKR{}
+  KQvKB{}
+  KQvKN{}
+  KRvKR{}
+  KRvKB{}
+  KRvKN{}
+  KBvKB{}
+  KBvKN{}
+  KNvKN{}
 
 def class_for(material: Supported) -> Class:
   match material:
@@ -24,6 +44,26 @@ def class_for(material: Supported) -> Class:
     case KQvK{}: Versus{Army{1n, 0n, 0n, 0n, 0n}, Army{0n, 0n, 0n, 0n, 0n}}
     case KBvK{}: Versus{Army{0n, 0n, 1n, 0n, 0n}, Army{0n, 0n, 0n, 0n, 0n}}
     case KNvK{}: Versus{Army{0n, 0n, 0n, 1n, 0n}, Army{0n, 0n, 0n, 0n, 0n}}
+    case KQQvK{}: Versus{Army{2n, 0n, 0n, 0n, 0n}, Army{0n, 0n, 0n, 0n, 0n}}
+    case KQRvK{}: Versus{Army{1n, 1n, 0n, 0n, 0n}, Army{0n, 0n, 0n, 0n, 0n}}
+    case KQBvK{}: Versus{Army{1n, 0n, 1n, 0n, 0n}, Army{0n, 0n, 0n, 0n, 0n}}
+    case KQNvK{}: Versus{Army{1n, 0n, 0n, 1n, 0n}, Army{0n, 0n, 0n, 0n, 0n}}
+    case KRRvK{}: Versus{Army{0n, 2n, 0n, 0n, 0n}, Army{0n, 0n, 0n, 0n, 0n}}
+    case KRBvK{}: Versus{Army{0n, 1n, 1n, 0n, 0n}, Army{0n, 0n, 0n, 0n, 0n}}
+    case KRNvK{}: Versus{Army{0n, 1n, 0n, 1n, 0n}, Army{0n, 0n, 0n, 0n, 0n}}
+    case KBBvK{}: Versus{Army{0n, 0n, 2n, 0n, 0n}, Army{0n, 0n, 0n, 0n, 0n}}
+    case KBNvK{}: Versus{Army{0n, 0n, 1n, 1n, 0n}, Army{0n, 0n, 0n, 0n, 0n}}
+    case KNNvK{}: Versus{Army{0n, 0n, 0n, 2n, 0n}, Army{0n, 0n, 0n, 0n, 0n}}
+    case KQvKQ{}: Versus{Army{1n, 0n, 0n, 0n, 0n}, Army{1n, 0n, 0n, 0n, 0n}}
+    case KQvKR{}: Versus{Army{1n, 0n, 0n, 0n, 0n}, Army{0n, 1n, 0n, 0n, 0n}}
+    case KQvKB{}: Versus{Army{1n, 0n, 0n, 0n, 0n}, Army{0n, 0n, 1n, 0n, 0n}}
+    case KQvKN{}: Versus{Army{1n, 0n, 0n, 0n, 0n}, Army{0n, 0n, 0n, 1n, 0n}}
+    case KRvKR{}: Versus{Army{0n, 1n, 0n, 0n, 0n}, Army{0n, 1n, 0n, 0n, 0n}}
+    case KRvKB{}: Versus{Army{0n, 1n, 0n, 0n, 0n}, Army{0n, 0n, 1n, 0n, 0n}}
+    case KRvKN{}: Versus{Army{0n, 1n, 0n, 0n, 0n}, Army{0n, 0n, 0n, 1n, 0n}}
+    case KBvKB{}: Versus{Army{0n, 0n, 1n, 0n, 0n}, Army{0n, 0n, 1n, 0n, 0n}}
+    case KBvKN{}: Versus{Army{0n, 0n, 1n, 0n, 0n}, Army{0n, 0n, 0n, 1n, 0n}}
+    case KNvKN{}: Versus{Army{0n, 0n, 0n, 1n, 0n}, Army{0n, 0n, 0n, 1n, 0n}}
 
 def extras(s: Side) -> Nat:
   match s:

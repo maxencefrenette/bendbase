@@ -99,7 +99,7 @@ law optimal_play:
   for +material: Material.Supported
   for +p: Chess.Position
   for domain: Playable(Material.class_for(material), p)
-  for -below_limit: {(Chess.clock(p) < 100n : Nat) == True{} : Bool}
+  for below_limit: {(Chess.clock(p) < 100n : Nat) == True{} : Bool}
   for has_move: {no_moves(moves(p)) == False{} : Bool}
   {value(p) == best_child(~q => flip(value(q)), moves(p)) : WDL}
 

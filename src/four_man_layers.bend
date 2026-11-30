@@ -1,0 +1,158 @@
+import Base
+import ../laws/laws.bend as L
+import ../laws/move_rules.bend as C
+import ./four_man_graph.bend as D
+import ./four_man_index.bend as I
+import ./four_man_material.bend as M
+import ./four_man_value.bend as F
+import ./material_weight.bend as W
+import ./wdl_trie.bend as T
+import ./capture_tables.bend as Lower
+import ./three_man_graph.bend as G
+import ./three_man_value.bend as V
+import ./three_man_layers.bend as Three
+import ./move_exact.bend as E
+import ./king_safety.bend as K
+
+type Graph is Data:
+  Outside{}
+  Vertex{live: Bool, mate: Bool, edges: D.Edges}
+  Partition{left: Graph, right: Graph}
+
+def describe(+layout: D.Layout, cache: Lower.Cache, +p: C.Position, +xs: E.Rows) -> Graph:
+  +empty = L.no_moves(xs)
+  Vertex{Bool.not(empty), L.in_check(p) && empty, D.edges(layout, cache, xs)}
+
+def vertex(+layout: D.Layout, cache: Lower.Cache, +k: U32, on: Bool) -> Graph:
+  match on:
+    case False{}: Outside{}
+    case True{}:
+      +p = D.position(layout, k, 0n)
+      describe(layout, cache, p, V.moves(p))
+
+def graph(n: Nat, +bit: U32, +prefix: U32, +layout: D.Layout, +cache: Lower.Cache) -> Graph:
+  match n:
+    case 0n: vertex(layout, cache, prefix, D.enabled(layout, prefix))
+    case 1n++d:
+      +next = U32.shl(bit)
+      a b = graph(d, next, prefix, layout, cache) graph(d, next, U32.or(prefix, bit), layout, cache)
+      Partition{a, b}
+
+def node(f: Nat, +h: Nat, prev: T.Table, on: Bool, mate: Bool, edges: D.Edges) -> L.WDL:
+  match f:
+    case 0n: V.terminal_value(Nat.is_lt(h, 100n), mate)
+    case 1n++n: Three.select_score(on, Nat.is_lt(h, 100n), mate, u => D.evaluate(n, h, prev, edges, L.Loss{}))
+
+def sweep(+f: Nat, +h: Nat, +prev: T.Table, g: Graph) -> T.Table:
+  match g:
+    case Outside{}: T.Uniform{L.Draw{}}
+    case Vertex{on, mate, edges}: T.Uniform{node(f, h, prev, on, mate, edges)}
+    case Partition{l, r}:
+      a b = sweep(f, h, prev, l) sweep(f, h, prev, r)
+      T.join(a, b)
+
+def layers(+plies: Nat, +h: Nat, +g: Graph) -> T.Table:
+  match plies:
+    case 0n: sweep(0n, h, T.Uniform{L.Draw{}}, g)
+    case 1n++f: sweep(1n+f, h, layers(f, 1n+h, g), g)
+
+def generate(+width: Nat, +layout: D.Layout, cache: Lower.Cache, plies: Nat, h: Nat) -> T.Table:
+  layers(plies, h, graph(width, 1, 0, layout, cache))
+
+def Previous(f: Nat, +layout: D.Layout, +h: Nat, prev: T.Table) -> Data:
+  match f:
+    case 0n: Unit
+    case 1n+n: D.Valid(layout, n, 1n+h, prev)
+
+def not_true(+x: Bool, ok: {Bool.not(x) == True{} : Bool}) -> {x == False{} : Bool}:
+  match x:
+    case False{}: {==}
+    case True{}: Equal.sym(Bool, False{}, True{}, ok)
+
+def large(+layout: D.Layout, +k: U32, yes: {D.enabled(layout, k) == True{} : Bool}) ->
+    {W.single(W.pieces(D.position(layout, k, 0n))) == False{} : Bool}:
+  match layout:
+    case D.Layout{+pair, +owner, width}:
+      +s = W.single(W.pieces(I.position(pair, owner, k, 0n)))
+      not_true(s, K.and_right(I.used(pair, k), Bool.not(s), yes))
+
+def clock_material(+p: C.Position, +h: Nat) -> {W.pieces(G.clocked(p, h)) == W.pieces(p) : Nat}:
+  match p:
+    case C.Pos{_, _, _, _, _}: {==}
+
+def large_layer(+p: C.Position, +f: Nat, no: {W.single(W.pieces(p)) == False{} : Bool}) ->
+    {F.layer(1n+f, p) == F.play(p, u => F.fold(f, V.moves(p), L.Loss{})) : L.WDL}:
+  %Equal.sym(Bool, W.single(W.pieces(p)), False{}, no) :
+    {F.select(_, p, u => F.play(p, t => F.fold(f, V.moves(p), L.Loss{}))) == F.play(p, u => F.fold(f, V.moves(p), L.Loss{})) : L.WDL}
+  {==}
+
+def large_zero(+p: C.Position, no: {W.single(W.pieces(p)) == False{} : Bool}) -> {F.layer(0n, p) == V.terminal(p) : L.WDL}:
+  %Equal.sym(Bool, W.single(W.pieces(p)), False{}, no) : {F.select(_, p, u => V.terminal(p)) == V.terminal(p) : L.WDL}
+  {==}
+
+def node_correct(+f: Nat, +h: Nat, +layout: D.Layout, +cache: Lower.Cache, +p: C.Position, +xs: E.Rows, +prev: T.Table,
+    +no: {W.single(W.pieces(G.clocked(p, h))) == False{} : Bool},
+    +moves: {G.rows(h, xs) == V.moves(G.clocked(p, h)) : E.Rows}, valid: Previous(f, layout, h, prev), good: Lower.Good(cache)) ->
+    {node(f, h, prev, Bool.not(L.no_moves(xs)), L.in_check(p) && L.no_moves(xs), D.edges(layout, cache, xs)) == F.layer(f, G.clocked(p, h)) : L.WDL}:
+  match f:
+    case 0n:
+      +q = G.clocked(p, h)
+      empty = Equal.trans(Bool, L.no_moves(xs), L.no_moves(G.rows(h, xs)), L.no_moves(V.moves(q)),
+        Equal.sym(Bool, L.no_moves(G.rows(h, xs)), L.no_moves(xs), G.empty_rows(h, xs)), Equal.cong(E.Rows, Bool, L.no_moves, G.rows(h, xs), V.moves(q), moves))
+      %Equal.sym(L.WDL, F.layer(0n, q), V.terminal(q), large_zero(q, no)) :
+        {V.terminal_value(Nat.is_lt(h, 100n), L.in_check(p) && L.no_moves(xs)) == _ : L.WDL}
+      Three.terminal_clock(p, h, L.no_moves(xs), empty)
+    case 1n++n:
+      +q = G.clocked(p, h)
+      +empty = L.no_moves(xs)
+      +on = Bool.not(empty)
+      +mate = L.in_check(p) && empty
+      +result = D.evaluate(n, h, prev, D.edges(layout, cache, xs), L.Loss{})
+      +eq = Equal.trans(Bool, empty, L.no_moves(G.rows(h, xs)), L.no_moves(V.moves(q)),
+        Equal.sym(Bool, L.no_moves(G.rows(h, xs)), empty, G.empty_rows(h, xs)), Equal.cong(E.Rows, Bool, L.no_moves, G.rows(h, xs), V.moves(q), moves))
+      steps = Equal.trans(L.WDL, result, F.fold(n, G.rows(h, xs), L.Loss{}), F.fold(n, V.moves(q), L.Loss{}),
+        D.correct(layout, cache, xs, L.Loss{}, n, h, prev, valid, good), Equal.cong(E.Rows, L.WDL, r => F.fold(n, r, L.Loss{}), G.rows(h, xs), V.moves(q), moves))
+      %Equal.sym(L.WDL, F.layer(1n+n, q), F.play(q, u => F.fold(n, V.moves(q), L.Loss{})), large_layer(q, n, no)) :
+        {Three.select_score(on, Nat.is_lt(h, 100n), mate, u => result) == _ : L.WDL}
+      %eq : {Three.select_score(on, Nat.is_lt(h, 100n), mate, u => result) == V.select(Bool.not(_), q, u => F.fold(n, V.moves(q), L.Loss{})) : L.WDL}
+      Three.select_correct(on, Nat.is_lt(h, 100n), mate, q, result, F.fold(n, V.moves(q), L.Loss{}), Three.terminal_clock(p, h, empty, eq), steps)
+
+def vertex_correct(+on: Bool, +layout: D.Layout, +cache: Lower.Cache, +k: U32, +f: Nat, +h: Nat, +prev: T.Table,
+                   +yes: {D.enabled(layout, k) == on : Bool}, valid: Previous(f, layout, h, prev), good: Lower.Good(cache)) ->
+    {sweep(f, h, prev, vertex(layout, cache, k, on)) == T.Uniform{D.slot(layout, f, h, k)} : T.Table}:
+  match on:
+    case False{}:
+      %Equal.sym(Bool, D.enabled(layout, k), False{}, yes) :
+        {T.Uniform{L.Draw{}} == T.Uniform{D.stored(_, u => F.layer(f, D.position(layout, k, h)))} : T.Table}
+      {==}
+    case True{}:
+      +p = D.position(layout, k, 0n)
+      +xs = V.moves(p)
+      +q = G.clocked(p, h)
+      big = Equal.trans(Bool, W.single(W.pieces(q)), W.single(W.pieces(p)), False{},
+        Equal.cong(Nat, Bool, W.single, W.pieces(q), W.pieces(p), clock_material(p, h)), large(layout, k, yes))
+      %Equal.sym(L.WDL, D.slot(layout, f, h, k), F.layer(f, D.position(layout, k, h)), D.active_slot(layout, k, f, h, yes)) :
+        {sweep(f, h, prev, describe(layout, cache, p, xs)) == T.Uniform{_} : T.Table}
+      %D.reclock(layout, k, h) : {sweep(f, h, prev, describe(layout, cache, p, xs)) == T.Uniform{F.layer(f, _)} : T.Table}
+      Equal.cong(L.WDL, T.Table, v => T.Uniform{v}, node(f, h, prev, Bool.not(L.no_moves(xs)), L.in_check(p) && L.no_moves(xs), D.edges(layout, cache, xs)),
+        F.layer(f, q), node_correct(f, h, layout, cache, p, xs, prev, big, G.fast_moves(p, h, 64n), valid, good))
+
+def swept(+n: Nat, +bit: U32, +prefix: U32, +layout: D.Layout, +cache: Lower.Cache, +f: Nat, +h: Nat, +prev: T.Table,
+          +valid: Previous(f, layout, h, prev), +good: Lower.Good(cache)) ->
+    T.Good(D.slot(layout, f, h), n, bit, prefix, sweep(f, h, prev, graph(n, bit, prefix, layout, cache))):
+  match n:
+    case 0n: vertex_correct(D.enabled(layout, prefix), layout, cache, prefix, f, h, prev, {==}, valid, good)
+    case 1n++d:
+      +next = U32.shl(bit)
+      +right = U32.or(prefix, bit)
+      T.children(D.slot(layout, f, h), d, bit, prefix,
+        sweep(f, h, prev, graph(d, next, prefix, layout, cache)), sweep(f, h, prev, graph(d, next, right, layout, cache)),
+        swept(d, next, prefix, layout, cache, f, h, prev, valid, good), swept(d, next, right, layout, cache, f, h, prev, valid, good))
+
+def iterated(+plies: Nat, +h: Nat, +width: Nat, +pair: M.Pairing, +owner: Bool, +cache: Lower.Cache, +good: Lower.Good(cache)) ->
+    D.Valid(D.Layout{pair, owner, width}, plies, h, generate(width, D.Layout{pair, owner, width}, cache, plies, h)):
+  match plies:
+    case 0n: swept(width, 1, 0, D.Layout{pair, owner, width}, cache, 0n, h, T.Uniform{L.Draw{}}, Unit{}, good)
+    case 1n++f:
+      +layout = {D.Layout{pair, owner, width} : D.Layout}
+      swept(width, 1, 0, layout, cache, 1n+f, h, generate(width, layout, cache, f, 1n+h), iterated(f, 1n+h, width, pair, owner, cache, good), good)

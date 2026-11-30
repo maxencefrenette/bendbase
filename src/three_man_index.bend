@@ -5,28 +5,34 @@ import ./three_man_material.bend as X
 
 # The low 20 bits index a material table: three squares, owner, and turn.
 # The high bits identify which extra man to reconstruct.
+def kind_prefix(k: C.KindOfMan) -> U32:
+  match k:
+    case C.Bishop{}: 1048576
+    case C.Knight{}: 2097152
+    case C.Rook{}: 3145728
+    case _: 0
+
 def prefix(piece: X.Extra) -> U32:
-  match piece:
-    case X.Queen{}: 0
-    case X.Bishop{}: 1048576
-    case X.Knight{}: 2097152
+  kind_prefix(X.kind(piece))
 
 def decode(k: U32) -> C.KindOfMan:
   match k:
     case 1: C.Bishop{}
     case 2: C.Knight{}
+    case 3: C.Rook{}
     case _: C.Queen{}
 
-def extra_bits(piece: X.Extra, color: Bool, s: U32) -> U32:
-  U32.or(prefix(piece), U32.or(C.choose(color, 262144, 0), U32.shln(s, 12n)))
+def extra_bits(piece: C.KindOfMan, color: Bool, s: U32) -> U32:
+  U32.or(kind_prefix(piece), U32.or(C.choose(color, 262144, 0), U32.shln(s, 12n)))
 
 def piece_bits(c: C.Cell, +s: U32) -> U32:
   match c:
     case C.Man{True{}, C.King{}}: s
     case C.Man{False{}, C.King{}}: U32.shln(s, 6n)
-    case C.Man{color, C.Queen{}}: extra_bits(X.Queen{}, color, s)
-    case C.Man{color, C.Bishop{}}: extra_bits(X.Bishop{}, color, s)
-    case C.Man{color, C.Knight{}}: extra_bits(X.Knight{}, color, s)
+    case C.Man{color, C.Rook{}}: extra_bits(C.Rook{}, color, s)
+    case C.Man{color, C.Queen{}}: extra_bits(C.Queen{}, color, s)
+    case C.Man{color, C.Bishop{}}: extra_bits(C.Bishop{}, color, s)
+    case C.Man{color, C.Knight{}}: extra_bits(C.Knight{}, color, s)
     case _: 0
 
 def squares(board: C.Board, +s: U32) -> U32:
@@ -63,6 +69,7 @@ def same_kind(+a: C.KindOfMan, +b: C.KindOfMan) -> Maybe<&2, {a == b : C.KindOfM
   match a b:
     case C.King{} C.King{}: Some{{==}}
     case C.Queen{} C.Queen{}: Some{{==}}
+    case C.Rook{} C.Rook{}: Some{{==}}
     case C.Bishop{} C.Bishop{}: Some{{==}}
     case C.Knight{} C.Knight{}: Some{{==}}
     case _ _: None{}

@@ -232,6 +232,7 @@ def lookup(+board: C.Board, +i: Nat, +owner: Bool, pieces: OneExtra(board, owner
 
 def extra(c: C.Cell) -> Bool:
   match c:
+    case C.Man{_, C.Rook{}}: True{}
     case C.Man{_, C.Queen{}}: True{}
     case C.Man{_, C.Bishop{}}: True{}
     case C.Man{_, C.Knight{}}: True{}
