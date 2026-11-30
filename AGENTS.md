@@ -4,6 +4,7 @@ This codebase is in bend, which lets us prove correctness instead of using tests
 - Run `bend guide` to learn it
 - The chess and tablebase laws live in `laws/`. Get explicit human approval before editing any file there.
 - Run `mise run check` before committing to verify the implementation against the laws.
+  - The bend `--verdict` check is not necessary.
 - Parallelize the code whenever possible
 
 ## Invariants and project goals
