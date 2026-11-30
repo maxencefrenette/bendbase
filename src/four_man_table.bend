@@ -142,10 +142,10 @@ def member_on(+pair: A.Pairing, valid: @+board:C.Board -> Bool -> Bool, +b: C.Bo
   %Equal.sym(Bool, A.same(A.material(pair), A.material(pair)), True{}, A.reflexive(A.material(pair))) : {_ && valid(b, w) == True{} : Bool}
   admitted
 
-def member(+pair: A.Pairing, +p: C.Position, root: L.Root(A.material(pair), p)) -> {belongs(pair, admissible, p) == True{} : Bool}:
+def member(+pair: A.Pairing, +p: C.Position, root: A.Playable(A.material(pair), p)) -> {belongs(pair, admissible, p) == True{} : Bool}:
   match p:
     case C.Pos{+b, +w, +r, +ep, +h}:
-      ((cls, ok), _) = root
+      (cls, ok) = root
       member_on(pair, admissible, b, w, r, ep, h, cls, admitted(b, w, ok))
 
 def answer(inside: Bool, +width: Nat, +pair: A.Pairing, tables: Tables, +p: C.Position) -> Maybe<L.WDL>:
@@ -156,12 +156,12 @@ def answer(inside: Bool, +width: Nat, +pair: A.Pairing, tables: Tables, +p: C.Po
 def probe(+width: Nat, +pair: A.Pairing, tables: Tables, +p: C.Position) -> Maybe<L.WDL>:
   answer(belongs(pair, admissible, p), width, pair, tables, p)
 
-def valid_probe(+width: Nat, +pair: A.Pairing, +tables: Tables, +p: C.Position, good: Good(width, pair, tables), root: L.Root(A.material(pair), p)) ->
+def valid_probe(+width: Nat, +pair: A.Pairing, +tables: Tables, +p: C.Position, good: Good(width, pair, tables), root: A.Playable(A.material(pair), p)) ->
     {probe(width, pair, tables, p) == Some{F.value(p)} : Maybe<L.WDL>}:
   %Equal.sym(Bool, belongs(pair, admissible, p), True{}, member(pair, p, root)) : {answer(_, width, pair, tables, p) == Some{F.value(p)} : Maybe<L.WDL>}
   Equal.cong(L.WDL, Maybe<L.WDL>, v => Some{v}, score(width, pair, tables, C.clock(p), p), F.value(p), score_correct(width, pair, tables, C.clock(p), p, {==}, good))
 
-def correct(+width: Nat, +lower_width: Nat, +pair: A.Pairing, +p: C.Position, root: L.Root(A.material(pair), p)) ->
+def correct(+width: Nat, +lower_width: Nat, +pair: A.Pairing, +p: C.Position, root: A.Playable(A.material(pair), p)) ->
     {probe(width, pair, generate(width, lower_width, pair), p) == Some{F.value(p)} : Maybe<L.WDL>}:
   +cache = Lower.generate(lower_width, pair)
   valid_probe(width, pair, build(width, pair, cache, I.equal_split(pair)), p,

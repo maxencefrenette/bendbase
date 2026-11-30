@@ -4,7 +4,7 @@ import ../laws/material.bend as M
 import ./king_safety.bend as K
 
 def empty_army() -> M.Side: M.Army{0n, 0n, 0n, 0n, 0n}
-def material() -> M.Class: M.class_for(M.KvK{})
+def material() -> M.Class: M.Versus{empty_army(), empty_army()}
 
 def BareKind(k: C.KindOfMan) -> Data:
   match k:

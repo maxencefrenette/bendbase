@@ -142,14 +142,14 @@ def groups_good(+xs: List<&2, Plan.Group>, +w: Nat, +b: B.Book, good: B.Good(b))
       +ls = Plan.layouts(g)
       groups_good(rest, w, fill(ls, w, B.Empty{}, b), filled(ls, w, B.Empty{}, b, Unit{}, good))
 
-def generate(+width: Nat, four_width: Nat, three_width: Nat, +p: A.PawnPair) -> B.Book:
+def generate(+width: Nat, four_width: Nat, three_width: Nat, +p: A.PawnEnding) -> B.Book:
   +g = Plan.group(p)
   +base = singles(Plan.officers(), three_width, B.Empty{})
   promoted = pairs(Plan.promotions(g), four_width, base, base)
   lower_tables = groups(Plan.dependencies(g), width, promoted)
   B.roots(16n, fill(Plan.layouts(g), width, lower_tables, B.Empty{}))
 
-def generated(+width: Nat, +four_width: Nat, +three_width: Nat, +p: A.PawnPair) -> B.Good(generate(width, four_width, three_width, p)):
+def generated(+width: Nat, +four_width: Nat, +three_width: Nat, +p: A.PawnEnding) -> B.Good(generate(width, four_width, three_width, p)):
   +g = Plan.group(p)
   +base = singles(Plan.officers(), three_width, B.Empty{})
   +bg = singles_good(Plan.officers(), three_width, B.Empty{}, Unit{})
@@ -159,14 +159,14 @@ def generated(+width: Nat, +four_width: Nat, +three_width: Nat, +p: A.PawnPair) 
   +lower_tables = groups(deps, width, promoted)
   B.roots_good(16n, fill(Plan.layouts(g), width, lower_tables, B.Empty{}), filled(Plan.layouts(g), width, lower_tables, B.Empty{}, groups_good(deps, width, promoted, pg), Unit{}))
 
-def belongs(+pair: A.PawnPair, p: C.Position) -> Bool:
+def belongs(+pair: A.PawnEnding, p: C.Position) -> Bool:
   match p:
     case C.Pos{+b, w, _, _, _}: A.same(M.class_of(b), A.pawn_material(pair)) && Four.admissible(b, w)
 
-def member(+pair: A.PawnPair, +p: C.Position, root: L.Root(A.pawn_material(pair), p)) -> {belongs(pair, p) == True{} : Bool}:
+def member(+pair: A.PawnEnding, +p: C.Position, root: A.Playable(A.pawn_material(pair), p)) -> {belongs(pair, p) == True{} : Bool}:
   match p:
     case C.Pos{+b, +w, _, _, _}:
-      ((cls, ok), _) = root
+      (cls, ok) = root
       %Equal.sym(M.Class, M.class_of(b), A.pawn_material(pair), cls) : {A.same(_, A.pawn_material(pair)) && Four.admissible(b, w) == True{} : Bool}
       %Equal.sym(Bool, A.same(A.pawn_material(pair), A.pawn_material(pair)), True{}, A.reflexive(A.pawn_material(pair))) : {_ && Four.admissible(b, w) == True{} : Bool}
       Four.admitted(b, w, ok)
@@ -186,10 +186,10 @@ def answer(inside: Bool, b: B.Book, +p: C.Position) -> Maybe<L.WDL>:
     case False{}: None{}
     case True{}: Some{score(b, p, C.clock(p))}
 
-def probe(+pair: A.PawnPair, b: B.Book, +p: C.Position) -> Maybe<L.WDL>:
+def probe(+pair: A.PawnEnding, b: B.Book, +p: C.Position) -> Maybe<L.WDL>:
   answer(belongs(pair, p), b, p)
 
-def correct(+w: Nat, +four: Nat, +three: Nat, +pair: A.PawnPair, +p: C.Position, root: L.Root(A.pawn_material(pair), p)) ->
+def correct(+w: Nat, +four: Nat, +three: Nat, +pair: A.PawnEnding, +p: C.Position, root: A.Playable(A.pawn_material(pair), p)) ->
     {probe(pair, generate(w, four, three, pair), p) == Some{V.value(p)} : Maybe<L.WDL>}:
   +b = generate(w, four, three, pair)
   %Equal.sym(Bool, belongs(pair, p), True{}, member(pair, p, root)) : {answer(_, b, p) == Some{V.value(p)} : Maybe<L.WDL>}

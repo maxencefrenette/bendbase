@@ -79,7 +79,6 @@ def bare_inactive(+p: C.Position, inv: Move.Invariant(p)) -> {M.active(p) == Fal
       Q.bare_free(board, bare)
 
 # When at most one non-king remains, captures can only reach bare kings.
-# This also covers the private KRvK tables used by four-man captures.
 def last(+n: Nat, none: W.Le(n, 0n)) -> {True{} == Nat.is_eq(1n+n, 1n) : Bool}:
   match n:
     case 0n: {==}

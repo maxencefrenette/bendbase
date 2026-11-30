@@ -9,82 +9,6 @@ type Side is Data:
 type Class is Data:
   Versus{first: Side, second: Side}
 
-# Material classes covered by the tablebase laws, up to swapping colors.
-type Supported is Data:
-  KvK{}
-  KQvK{}
-  KBvK{}
-  KNvK{}
-  KQQvK{}
-  KQRvK{}
-  KQBvK{}
-  KQNvK{}
-  KRRvK{}
-  KRBvK{}
-  KRNvK{}
-  KBBvK{}
-  KBNvK{}
-  KNNvK{}
-  KQvKQ{}
-  KQvKR{}
-  KQvKB{}
-  KQvKN{}
-  KRvKR{}
-  KRvKB{}
-  KRvKN{}
-  KBvKB{}
-  KBvKN{}
-  KNvKN{}
-  KQPvK{}
-  KRPvK{}
-  KBPvK{}
-  KNPvK{}
-  KPPvK{}
-  KQvKP{}
-  KRvKP{}
-  KBvKP{}
-  KNvKP{}
-  KPvKP{}
-
-def class_for(material: Supported) -> Class:
-  match material:
-    case KvK{}:
-      +king_only = {Army{0n, 0n, 0n, 0n, 0n} : Side}
-      Versus{king_only, king_only}
-    case KQvK{}: Versus{Army{1n, 0n, 0n, 0n, 0n}, Army{0n, 0n, 0n, 0n, 0n}}
-    case KBvK{}: Versus{Army{0n, 0n, 1n, 0n, 0n}, Army{0n, 0n, 0n, 0n, 0n}}
-    case KNvK{}: Versus{Army{0n, 0n, 0n, 1n, 0n}, Army{0n, 0n, 0n, 0n, 0n}}
-    case KQQvK{}: Versus{Army{2n, 0n, 0n, 0n, 0n}, Army{0n, 0n, 0n, 0n, 0n}}
-    case KQRvK{}: Versus{Army{1n, 1n, 0n, 0n, 0n}, Army{0n, 0n, 0n, 0n, 0n}}
-    case KQBvK{}: Versus{Army{1n, 0n, 1n, 0n, 0n}, Army{0n, 0n, 0n, 0n, 0n}}
-    case KQNvK{}: Versus{Army{1n, 0n, 0n, 1n, 0n}, Army{0n, 0n, 0n, 0n, 0n}}
-    case KRRvK{}: Versus{Army{0n, 2n, 0n, 0n, 0n}, Army{0n, 0n, 0n, 0n, 0n}}
-    case KRBvK{}: Versus{Army{0n, 1n, 1n, 0n, 0n}, Army{0n, 0n, 0n, 0n, 0n}}
-    case KRNvK{}: Versus{Army{0n, 1n, 0n, 1n, 0n}, Army{0n, 0n, 0n, 0n, 0n}}
-    case KBBvK{}: Versus{Army{0n, 0n, 2n, 0n, 0n}, Army{0n, 0n, 0n, 0n, 0n}}
-    case KBNvK{}: Versus{Army{0n, 0n, 1n, 1n, 0n}, Army{0n, 0n, 0n, 0n, 0n}}
-    case KNNvK{}: Versus{Army{0n, 0n, 0n, 2n, 0n}, Army{0n, 0n, 0n, 0n, 0n}}
-    case KQvKQ{}: Versus{Army{1n, 0n, 0n, 0n, 0n}, Army{1n, 0n, 0n, 0n, 0n}}
-    case KQvKR{}: Versus{Army{1n, 0n, 0n, 0n, 0n}, Army{0n, 1n, 0n, 0n, 0n}}
-    case KQvKB{}: Versus{Army{1n, 0n, 0n, 0n, 0n}, Army{0n, 0n, 1n, 0n, 0n}}
-    case KQvKN{}: Versus{Army{1n, 0n, 0n, 0n, 0n}, Army{0n, 0n, 0n, 1n, 0n}}
-    case KRvKR{}: Versus{Army{0n, 1n, 0n, 0n, 0n}, Army{0n, 1n, 0n, 0n, 0n}}
-    case KRvKB{}: Versus{Army{0n, 1n, 0n, 0n, 0n}, Army{0n, 0n, 1n, 0n, 0n}}
-    case KRvKN{}: Versus{Army{0n, 1n, 0n, 0n, 0n}, Army{0n, 0n, 0n, 1n, 0n}}
-    case KBvKB{}: Versus{Army{0n, 0n, 1n, 0n, 0n}, Army{0n, 0n, 1n, 0n, 0n}}
-    case KBvKN{}: Versus{Army{0n, 0n, 1n, 0n, 0n}, Army{0n, 0n, 0n, 1n, 0n}}
-    case KNvKN{}: Versus{Army{0n, 0n, 0n, 1n, 0n}, Army{0n, 0n, 0n, 1n, 0n}}
-    case KQPvK{}: Versus{Army{1n, 0n, 0n, 0n, 1n}, Army{0n, 0n, 0n, 0n, 0n}}
-    case KRPvK{}: Versus{Army{0n, 1n, 0n, 0n, 1n}, Army{0n, 0n, 0n, 0n, 0n}}
-    case KBPvK{}: Versus{Army{0n, 0n, 1n, 0n, 1n}, Army{0n, 0n, 0n, 0n, 0n}}
-    case KNPvK{}: Versus{Army{0n, 0n, 0n, 1n, 1n}, Army{0n, 0n, 0n, 0n, 0n}}
-    case KPPvK{}: Versus{Army{0n, 0n, 0n, 0n, 2n}, Army{0n, 0n, 0n, 0n, 0n}}
-    case KQvKP{}: Versus{Army{1n, 0n, 0n, 0n, 0n}, Army{0n, 0n, 0n, 0n, 1n}}
-    case KRvKP{}: Versus{Army{0n, 1n, 0n, 0n, 0n}, Army{0n, 0n, 0n, 0n, 1n}}
-    case KBvKP{}: Versus{Army{0n, 0n, 1n, 0n, 0n}, Army{0n, 0n, 0n, 0n, 1n}}
-    case KNvKP{}: Versus{Army{0n, 0n, 0n, 1n, 0n}, Army{0n, 0n, 0n, 0n, 1n}}
-    case KPvKP{}: Versus{Army{0n, 0n, 0n, 0n, 1n}, Army{0n, 0n, 0n, 0n, 1n}}
-
 def extras(s: Side) -> Nat:
   match s:
     case Army{q, r, b, n, p}: (q + r + b + n + p : Nat)
@@ -92,6 +16,14 @@ def extras(s: Side) -> Nat:
 def piece_count(c: Class) -> Nat:
   match c:
     case Versus{a, b}: 2n+(extras(a) + extras(b) : Nat)
+
+# Both kings count toward the tablebase size.
+def supported_size(men: Nat) -> Bool:
+  match men:
+    case 2n: True{}
+    case 3n: True{}
+    case 4n: True{}
+    case _: False{}
 
 # Put the longer army first, breaking ties by piece counts in Q, R, B, N, P order.
 def then_cmp(c: Cmp, later: Cmp) -> Cmp:
@@ -148,10 +80,15 @@ def orient(swap: Bool, a: Side, b: Side) -> Class:
     case True{}: Versus{b, a}
     case False{}: Versus{a, b}
 
-def class_of(+board: Chess.Board) -> Class:
-  +white = army(board, True{})
-  +black = army(board, False{})
-  orient(Cmp.is_lt(order(white, black)), white, black)
+def canonical(c: Class) -> Class:
+  match c:
+    case Versus{+a, +b}: orient(Cmp.is_lt(order(a, b)), a, b)
+
+def armies(+board: Chess.Board) -> Class:
+  Versus{army(board, True{}), army(board, False{})}
+
+def class_of(board: Chess.Board) -> Class:
+  canonical(armies(board))
 
 # Local root admissibility: 64 squares, both kings, no back-rank pawns,
 # and the king of the side that just moved is safe. Play may start in check.

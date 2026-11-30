@@ -1,7 +1,6 @@
 import Base
 import ../laws/material.bend as M
 import ../laws/move_rules.bend as C
-import ./three_man_material.bend as X
 import ./bare_board.bend as B
 import ./material_weight.bend as W
 
@@ -15,32 +14,33 @@ type Pairing is Data:
   Together{first: Piece, second: Piece}
   Apart{first: Piece, second: Piece}
 
-# A four-man pawn ending has one pawn and one companion, which may also be a pawn.
+# A companion in a four-man pawn ending may itself be a pawn.
 type Partner is Data:
   Officer{piece: Piece}
   Pawn{}
 
-type PawnPair is Data:
+type PawnEnding is Data:
+  LonePawn{}
   Allied{partner: Partner}
   Opposed{partner: Partner}
 
 type Family is Data:
   Kings{}
-  Three{extra: X.Extra}
+  Three{extra: Piece}
   Four{pair: Pairing}
-  PawnFour{pair: PawnPair}
+  Pawns{pair: PawnEnding}
 
 # Named selectors for the family generator, in conventional material order.
-def KQPvK() -> Family: PawnFour{Allied{Officer{Queen{}}}}
-def KRPvK() -> Family: PawnFour{Allied{Officer{Rook{}}}}
-def KBPvK() -> Family: PawnFour{Allied{Officer{Bishop{}}}}
-def KNPvK() -> Family: PawnFour{Allied{Officer{Knight{}}}}
-def KPPvK() -> Family: PawnFour{Allied{Pawn{}}}
-def KQvKP() -> Family: PawnFour{Opposed{Officer{Queen{}}}}
-def KRvKP() -> Family: PawnFour{Opposed{Officer{Rook{}}}}
-def KBvKP() -> Family: PawnFour{Opposed{Officer{Bishop{}}}}
-def KNvKP() -> Family: PawnFour{Opposed{Officer{Knight{}}}}
-def KPvKP() -> Family: PawnFour{Opposed{Pawn{}}}
+def KQPvK() -> Family: Pawns{Allied{Officer{Queen{}}}}
+def KRPvK() -> Family: Pawns{Allied{Officer{Rook{}}}}
+def KBPvK() -> Family: Pawns{Allied{Officer{Bishop{}}}}
+def KNPvK() -> Family: Pawns{Allied{Officer{Knight{}}}}
+def KPPvK() -> Family: Pawns{Allied{Pawn{}}}
+def KQvKP() -> Family: Pawns{Opposed{Officer{Queen{}}}}
+def KRvKP() -> Family: Pawns{Opposed{Officer{Rook{}}}}
+def KBvKP() -> Family: Pawns{Opposed{Officer{Bishop{}}}}
+def KNvKP() -> Family: Pawns{Opposed{Officer{Knight{}}}}
+def KPvKP() -> Family: Pawns{Opposed{Pawn{}}}
 
 def kind(p: Piece) -> C.KindOfMan:
   match p:
@@ -49,45 +49,31 @@ def kind(p: Piece) -> C.KindOfMan:
     case Bishop{}: C.Bishop{}
     case Knight{}: C.Knight{}
 
-def family(m: M.Supported) -> Family:
-  match m:
-    case M.KvK{}: Kings{}
-    case M.KQvK{}: Three{X.Queen{}}
-    case M.KBvK{}: Three{X.Bishop{}}
-    case M.KNvK{}: Three{X.Knight{}}
-    case M.KQQvK{}: Four{Together{Queen{}, Queen{}}}
-    case M.KQRvK{}: Four{Together{Queen{}, Rook{}}}
-    case M.KQBvK{}: Four{Together{Queen{}, Bishop{}}}
-    case M.KQNvK{}: Four{Together{Queen{}, Knight{}}}
-    case M.KRRvK{}: Four{Together{Rook{}, Rook{}}}
-    case M.KRBvK{}: Four{Together{Rook{}, Bishop{}}}
-    case M.KRNvK{}: Four{Together{Rook{}, Knight{}}}
-    case M.KBBvK{}: Four{Together{Bishop{}, Bishop{}}}
-    case M.KBNvK{}: Four{Together{Bishop{}, Knight{}}}
-    case M.KNNvK{}: Four{Together{Knight{}, Knight{}}}
-    case M.KQvKQ{}: Four{Apart{Queen{}, Queen{}}}
-    case M.KQvKR{}: Four{Apart{Queen{}, Rook{}}}
-    case M.KQvKB{}: Four{Apart{Queen{}, Bishop{}}}
-    case M.KQvKN{}: Four{Apart{Queen{}, Knight{}}}
-    case M.KRvKR{}: Four{Apart{Rook{}, Rook{}}}
-    case M.KRvKB{}: Four{Apart{Rook{}, Bishop{}}}
-    case M.KRvKN{}: Four{Apart{Rook{}, Knight{}}}
-    case M.KBvKB{}: Four{Apart{Bishop{}, Bishop{}}}
-    case M.KBvKN{}: Four{Apart{Bishop{}, Knight{}}}
-    case M.KNvKN{}: Four{Apart{Knight{}, Knight{}}}
-    case M.KQPvK{}: KQPvK()
-    case M.KRPvK{}: KRPvK()
-    case M.KBPvK{}: KBPvK()
-    case M.KNPvK{}: KNPvK()
-    case M.KPPvK{}: KPPvK()
-    case M.KQvKP{}: KQvKP()
-    case M.KRvKP{}: KRvKP()
-    case M.KBvKP{}: KBvKP()
-    case M.KNvKP{}: KNvKP()
-    case M.KPvKP{}: KPvKP()
+def piece_id(piece: Piece) -> U32:
+  match piece:
+    case Queen{}: 0
+    case Rook{}: 1
+    case Bishop{}: 2
+    case Knight{}: 3
+
+def distribution(together: Bool, a: Piece, b: Piece) -> Pairing:
+  match together:
+    case True{}: Together{a, b}
+    case False{}: Apart{a, b}
+
+def oriented(swap: Bool, allied: Bool, x: Piece, y: Piece) -> Pairing:
+  match swap:
+    case False{}: distribution(allied, x, y)
+    case True{}: distribution(allied, y, x)
+
+def pairing(allied: Bool, +x: Piece, +y: Piece) -> Pairing:
+  oriented(U32.is_lt(piece_id(y), piece_id(x)), allied, x, y)
 
 def one(p: Piece) -> M.Side:
   M.add(kind(p), B.empty_army())
+
+def single_material(p: Piece) -> M.Class:
+  M.Versus{one(p), B.empty_army()}
 
 def material(pair: Pairing) -> M.Class:
   match pair:
@@ -99,54 +85,24 @@ def companion(p: Partner) -> C.KindOfMan:
     case Officer{x}: kind(x)
     case Pawn{}: C.Pawn{}
 
-def pawn_material(pair: PawnPair) -> M.Class:
+def pawn_material(pair: PawnEnding) -> M.Class:
   match pair:
+    case LonePawn{}: M.Versus{M.add(C.Pawn{}, B.empty_army()), B.empty_army()}
     case Allied{x}: M.Versus{M.add(companion(x), M.add(C.Pawn{}, B.empty_army())), B.empty_army()}
     case Opposed{x}: M.Versus{M.add(companion(x), B.empty_army()), M.add(C.Pawn{}, B.empty_army())}
 
 def domain(f: Family) -> M.Class:
   match f:
     case Kings{}: B.material()
-    case Three{x}: X.material(x)
+    case Three{x}: single_material(x)
     case Four{pair}: material(pair)
-    case PawnFour{pair}: pawn_material(pair)
+    case Pawns{pair}: pawn_material(pair)
 
-def classified(+m: M.Supported) -> {M.class_for(m) == domain(family(m)) : M.Class}:
-  match m:
-    case M.KvK{}: {==}
-    case M.KQvK{}: {==}
-    case M.KBvK{}: {==}
-    case M.KNvK{}: {==}
-    case M.KQQvK{}: {==}
-    case M.KQRvK{}: {==}
-    case M.KQBvK{}: {==}
-    case M.KQNvK{}: {==}
-    case M.KRRvK{}: {==}
-    case M.KRBvK{}: {==}
-    case M.KRNvK{}: {==}
-    case M.KBBvK{}: {==}
-    case M.KBNvK{}: {==}
-    case M.KNNvK{}: {==}
-    case M.KQvKQ{}: {==}
-    case M.KQvKR{}: {==}
-    case M.KQvKB{}: {==}
-    case M.KQvKN{}: {==}
-    case M.KRvKR{}: {==}
-    case M.KRvKB{}: {==}
-    case M.KRvKN{}: {==}
-    case M.KBvKB{}: {==}
-    case M.KBvKN{}: {==}
-    case M.KNvKN{}: {==}
-    case M.KQPvK{}: {==}
-    case M.KRPvK{}: {==}
-    case M.KBPvK{}: {==}
-    case M.KNPvK{}: {==}
-    case M.KPPvK{}: {==}
-    case M.KQvKP{}: {==}
-    case M.KRvKP{}: {==}
-    case M.KBvKP{}: {==}
-    case M.KNvKP{}: {==}
-    case M.KPvKP{}: {==}
+def Playable(material: M.Class, p: C.Position) -> Type:
+  match p:
+    case C.Pos{+board, white, _, _, _}:
+      {M.class_of(board) == material : M.Class} &
+      {M.admissible(board, white) == True{} : Bool}
 
 def weight(+p: Piece) -> {W.kind(kind(p)) == 1n : Nat}:
   match p:
@@ -175,11 +131,8 @@ def two(+pair: Pairing) -> {W.total(material(pair)) == 2n : Nat}:
       %Equal.sym(Nat, W.side(one(b)), 1n, singleton(b)) : {1n+_ == 2n : Nat}
       {==}
 
-def three_weight(+x: X.Extra) -> {W.total(X.material(x)) == 1n : Nat}:
-  match x:
-    case X.Queen{}: {==}
-    case X.Bishop{}: {==}
-    case X.Knight{}: {==}
+def three_weight(+x: Piece) -> {W.total(single_material(x)) == 1n : Nat}:
+  Equal.trans(Nat, Nat.add(W.side(one(x)), 0n), W.side(one(x)), 1n, W.zero_right(W.side(one(x))), singleton(x))
 
 def same(actual: M.Class, expected: M.Class) -> Bool:
   match actual expected:

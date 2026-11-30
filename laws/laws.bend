@@ -8,9 +8,6 @@ type WDL is Data:
   Draw{}
   Loss{}
 
-# N counts every man, including both kings. Chess.Position carries all
-# state needed for move legality and the halfmove cutoff.
-
 # One entry per legal move, including all promotions, castling and en passant
 # when legal. next is the resulting position with the opponent to move.
 # zeroing is true exactly for a capture or pawn move.
@@ -88,34 +85,31 @@ law stalemate_draw:
   for stalemate: {Bool.not(in_check(p)) && no_moves(moves(p)) == True{} : Bool}
   {value(p) == Draw{} : WDL}
 
-# Continuations carry the material and legality conditions, at any clock.
-def Playable(material: Material.Class, p: Chess.Position) -> Type:
+def material_of(p: Chess.Position) -> Material.Class:
   match p:
-    case Chess.Pos{+board, white, _, _, _}:
-      {Material.class_of(board) == material : Material.Class} &
-      {Material.admissible(board, white) == True{} : Bool}
+    case Chess.Pos{board, _, _, _, _}: Material.armies(board)
+
+def admissible(p: Chess.Position) -> Bool:
+  match p:
+    case Chess.Pos{board, white, _, _, _}: Material.admissible(board, white)
+
+# Both kings count. Castling rights, en passant and the clock carry into play.
+def Covered(+p: Chess.Position) -> Type:
+  {Material.supported_size(Material.piece_count(material_of(p))) == True{} : Bool} &
+  {admissible(p) == True{} : Bool}
 
 law optimal_play:
-  for +material: Material.Supported
   for +p: Chess.Position
-  for domain: Playable(Material.class_for(material), p)
+  for domain: Covered(p)
   for below_limit: {(Chess.clock(p) < 100n : Nat) == True{} : Bool}
   for has_move: {no_moves(moves(p)) == False{} : Bool}
   {value(p) == best_child(~q => flip(value(q)), moves(p)) : WDL}
-
-# Four-man roots require no castling rights and no en passant target.
-def Root(+material: Material.Class, +p: Chess.Position) -> Type:
-  match p:
-    case Chess.Pos{_, _, rights, ep, _}:
-      Playable(material, p) &
-      {Nat.is_ne(Material.piece_count(material), 4n) ||
-        (U32.is_eq(rights, 0) && U32.is_eq(ep, 64)) == True{} : Bool}
 
 law Table:
   Type
 
 law generate:
-  for material: Material.Supported
+  for material: Material.Class
   Table
 
 law probe:
@@ -124,7 +118,6 @@ law probe:
   Maybe<WDL>
 
 law tablebase_correct:
-  for +material: Material.Supported
   for +p: Chess.Position
-  for root: Root(Material.class_for(material), p)
-  {probe(generate(material), p) == Some{value(p)} : Maybe<WDL>}
+  for domain: Covered(p)
+  {probe(generate(material_of(p)), p) == Some{value(p)} : Maybe<WDL>}

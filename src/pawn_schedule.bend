@@ -2,15 +2,15 @@ import Base
 import ../laws/move_rules.bend as C
 import ./four_man_material.bend as A
 import ./pawn_index.bend as I
-import ./pawn_cache.bend as B
 
 type Group is Data:
   Lone{}
   WithOfficer{allied: Bool, piece: A.Piece}
   WithPawns{allied: Bool}
 
-def group(pair: A.PawnPair) -> Group:
+def group(pair: A.PawnEnding) -> Group:
   match pair:
+    case A.LonePawn{}: Lone{}
     case A.Allied{A.Officer{x}}: WithOfficer{True{}, x}
     case A.Opposed{A.Officer{x}}: WithOfficer{False{}, x}
     case A.Allied{A.Pawn{}}: WithPawns{True{}}
@@ -87,7 +87,7 @@ def officers() -> List<&2, A.Piece>:
 def companions(xs: List<&2, A.Piece>, +allied: Bool, +x: A.Piece, tail: List<&2, A.Pairing>) -> List<&2, A.Pairing>:
   match xs:
     case Nil{}: tail
-    case y <> rest: B.pairing(allied, x, y) <> companions(rest, allied, x, tail)
+    case y <> rest: A.pairing(allied, x, y) <> companions(rest, allied, x, tail)
 
 def all_pairs(xs: List<&2, A.Piece>, +allied: Bool) -> List<&2, A.Pairing>:
   match xs:

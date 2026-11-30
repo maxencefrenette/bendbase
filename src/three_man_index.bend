@@ -1,7 +1,7 @@
 import Base
 import ../laws/move_rules.bend as C
 import ./kvk_move.bend as Move
-import ./three_man_material.bend as X
+import ./four_man_material.bend as A
 
 # The low 20 bits index a material table: three squares, owner, and turn.
 # The high bits identify which extra man to reconstruct.
@@ -12,8 +12,8 @@ def kind_prefix(k: C.KindOfMan) -> U32:
     case C.Rook{}: 3145728
     case _: 0
 
-def prefix(piece: X.Extra) -> U32:
-  kind_prefix(X.kind(piece))
+def prefix(piece: A.Piece) -> U32:
+  kind_prefix(A.kind(piece))
 
 def decode(k: U32) -> C.KindOfMan:
   match k:

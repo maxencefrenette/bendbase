@@ -27,13 +27,6 @@ def width(layout: Layout) -> Nat:
     case WithPiece{_, _, _, _}: 19n
     case _: 13n
 
-def piece_id(piece: A.Piece) -> U32:
-  match piece:
-    case A.Queen{}: 0
-    case A.Rook{}: 1
-    case A.Bishop{}: 2
-    case A.Knight{}: 3
-
 def pawn_id(w: Bool, s: U32) -> U32:
   U32.or(s, C.choose(w, 64, 0))
 
@@ -41,7 +34,7 @@ def pawn_id(w: Bool, s: U32) -> U32:
 def id(layout: Layout) -> U32:
   match layout:
     case Solo{w, s}: pawn_id(w, s)
-    case WithPiece{w, s, owner, piece}: U32.or(16384, U32.or(pawn_id(w, s), U32.shln(pawn_id(owner, piece_id(piece)), 7n)))
+    case WithPiece{w, s, owner, piece}: U32.or(16384, U32.or(pawn_id(w, s), U32.shln(pawn_id(owner, A.piece_id(piece)), 7n)))
     case WithPawn{w, s, v, d}: U32.or(32768, U32.or(pawn_id(w, s), U32.shln(pawn_id(v, d), 7n)))
 
 def mobile(p: C.Position) -> U32:

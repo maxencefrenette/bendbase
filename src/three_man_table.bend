@@ -4,41 +4,24 @@ import ../laws/move_rules.bend as C
 import ../laws/laws.bend as L
 import ./three_man_value.bend as V
 import ./three_man_layers.bend as T
-import ./three_man_material.bend as X
+import ./four_man_material.bend as A
 import ./three_man_index.bend as I
 
-def covers(piece: X.Extra, c: M.Class) -> Bool:
-  match piece c:
-    case X.Queen{} M.Versus{M.Army{1n, 0n, 0n, 0n, 0n}, M.Army{0n, 0n, 0n, 0n, 0n}}: True{}
-    case X.Bishop{} M.Versus{M.Army{0n, 0n, 1n, 0n, 0n}, M.Army{0n, 0n, 0n, 0n, 0n}}: True{}
-    case X.Knight{} M.Versus{M.Army{0n, 0n, 0n, 1n, 0n}, M.Army{0n, 0n, 0n, 0n, 0n}}: True{}
-    case _ _: False{}
-
-def belongs(+piece: X.Extra, valid: @+board:C.Board -> Bool -> Bool, p: C.Position) -> Bool:
+def belongs(+piece: A.Piece, valid: @+board:C.Board -> Bool -> Bool, p: C.Position) -> Bool:
   match p:
-    case C.Pos{+board, white, _, _, _}: covers(piece, M.class_of(board)) && valid(board, white)
+    case C.Pos{+board, white, _, _, _}: A.same(M.class_of(board), A.single_material(piece)) && valid(board, white)
 
-def covers_own(piece: X.Extra) -> {covers(piece, X.material(piece)) == True{} : Bool}:
-  match piece:
-    case X.Queen{}: {==}
-    case X.Bishop{}: {==}
-    case X.Knight{}: {==}
-
-def covered(+piece: X.Extra, +c: M.Class, e: {c == X.material(piece) : M.Class}) -> {covers(piece, c) == True{} : Bool}:
-  %Equal.sym(M.Class, c, X.material(piece), e) : {covers(piece, _) == True{} : Bool}
-  covers_own(piece)
-
-def member_on(+piece: X.Extra, valid: @+board:C.Board -> Bool -> Bool, +board: C.Board, +w: Bool, +rights: U32, +ep: U32, +h: Nat,
-              material: {M.class_of(board) == X.material(piece) : M.Class}, admitted: {valid(board, w) == True{} : Bool}) ->
+def member_on(+piece: A.Piece, valid: @+board:C.Board -> Bool -> Bool, +board: C.Board, +w: Bool, +rights: U32, +ep: U32, +h: Nat,
+              material: {M.class_of(board) == A.single_material(piece) : M.Class}, admitted: {valid(board, w) == True{} : Bool}) ->
     {belongs(piece, valid, C.Pos{board, w, rights, ep, h}) == True{} : Bool}:
-  %Equal.sym(Bool, covers(piece, M.class_of(board)), True{}, covered(piece, M.class_of(board), material)) : {_ && valid(board, w) == True{} : Bool}
+  %Equal.sym(M.Class, M.class_of(board), A.single_material(piece), material) : {A.same(_, A.single_material(piece)) && valid(board, w) == True{} : Bool}
+  %Equal.sym(Bool, A.same(A.single_material(piece), A.single_material(piece)), True{}, A.reflexive(A.single_material(piece))) : {_ && valid(board, w) == True{} : Bool}
   admitted
 
-def member(+piece: X.Extra, +p: C.Position, root: L.Root(X.material(piece), p)) -> {belongs(piece, M.admissible, p) == True{} : Bool}:
+def member(+piece: A.Piece, +p: C.Position, root: A.Playable(A.single_material(piece), p)) -> {belongs(piece, M.admissible, p) == True{} : Bool}:
   match p:
     case C.Pos{+board, +w, +rights, +ep, +h}:
-      (playable, _) = root
-      (material, admitted) = playable
+      (material, admitted) = root
       member_on(piece, M.admissible, board, w, rights, ep, h, material, admitted)
 
 def score(table: T.Table, h: Nat, +p: C.Position) -> L.WDL:
@@ -51,7 +34,7 @@ def answer(inside: Bool, table: T.Table, +p: C.Position) -> Maybe<L.WDL>:
     case False{}: None{}
     case True{}: Some{score(table, C.clock(p), p)}
 
-def probe(+piece: X.Extra, table: T.Table, +p: C.Position) -> Maybe<L.WDL>:
+def probe(+piece: A.Piece, table: T.Table, +p: C.Position) -> Maybe<L.WDL>:
   answer(belongs(piece, M.admissible, p), table, p)
 
 def score_correct(+h: Nat, +table: T.Table, +p: C.Position, clock: {C.clock(p) == h : Nat}, valid: T.Valid(100n, 0n, table)) ->
@@ -63,11 +46,11 @@ def score_correct(+h: Nat, +table: T.Table, +p: C.Position, clock: {C.clock(p) =
       T.correct(100n, 0n, table, p, valid)
     case 1n+n: {==}
 
-def valid_probe(+piece: X.Extra, +table: T.Table, +p: C.Position, valid: T.Valid(100n, 0n, table), root: L.Root(X.material(piece), p)) ->
+def valid_probe(+piece: A.Piece, +table: T.Table, +p: C.Position, valid: T.Valid(100n, 0n, table), root: A.Playable(A.single_material(piece), p)) ->
     {probe(piece, table, p) == Some{V.value(p)} : Maybe<L.WDL>}:
   %Equal.sym(Bool, belongs(piece, M.admissible, p), True{}, member(piece, p, root)) : {answer(_, table, p) == Some{V.value(p)} : Maybe<L.WDL>}
   Equal.cong(L.WDL, Maybe<L.WDL>, v => Some{v}, score(table, C.clock(p), p), V.value(p),
     score_correct(C.clock(p), table, p, {==}, valid))
 
-def correct(+piece: X.Extra, +p: C.Position, root: L.Root(X.material(piece), p)) -> {probe(piece, T.generate(20n, 100n, 0n, I.prefix(piece)), p) == Some{V.value(p)} : Maybe<L.WDL>}:
+def correct(+piece: A.Piece, +p: C.Position, root: A.Playable(A.single_material(piece), p)) -> {probe(piece, T.generate(20n, 100n, 0n, I.prefix(piece)), p) == Some{V.value(p)} : Maybe<L.WDL>}:
   valid_probe(piece, T.generate(20n, 100n, 0n, I.prefix(piece)), p, T.generated(20n, 100n, 0n, I.prefix(piece)), root)

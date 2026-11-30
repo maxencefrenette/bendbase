@@ -224,24 +224,11 @@ def slice_key(s: I.Layout, ep: U32) -> U32:
 
 def pair_key(a: A.Pairing) -> U32:
   match a:
-    case A.Together{x, y}: U32.or(8388624, U32.or(U32.shln(I.piece_id(x), 2n), I.piece_id(y)))
-    case A.Apart{x, y}: U32.or(8388640, U32.or(U32.shln(I.piece_id(x), 2n), I.piece_id(y)))
+    case A.Together{x, y}: U32.or(8388624, U32.or(U32.shln(A.piece_id(x), 2n), A.piece_id(y)))
+    case A.Apart{x, y}: U32.or(8388640, U32.or(U32.shln(A.piece_id(x), 2n), A.piece_id(y)))
 
 def single_key(x: A.Piece) -> U32:
-  U32.or(8388608, I.piece_id(x))
-
-def distribution(together: Bool, a: A.Piece, b: A.Piece) -> A.Pairing:
-  match together:
-    case True{}: A.Together{a, b}
-    case False{}: A.Apart{a, b}
-
-def oriented(swap: Bool, allied: Bool, x: A.Piece, y: A.Piece) -> A.Pairing:
-  match swap:
-    case False{}: distribution(allied, x, y)
-    case True{}: distribution(allied, y, x)
-
-def pairing(allied: Bool, +x: A.Piece, +y: A.Piece) -> A.Pairing:
-  oriented(U32.is_lt(I.piece_id(y), I.piece_id(x)), allied, x, y)
+  U32.or(8388608, A.piece_id(x))
 
 def piece(k: C.KindOfMan) -> A.Piece:
   match k:
@@ -257,7 +244,7 @@ def men_key(m: I.Men, ep: U32) -> U32:
     case I.Two{w, s, C.Pawn{}, v, d, C.Pawn{}}: slice_key(I.ordered(w, s, v, d), ep)
     case I.Two{w, s, C.Pawn{}, v, _, k}: slice_key(I.WithPiece{w, s, v, piece(k)}, ep)
     case I.Two{w, _, k, v, d, C.Pawn{}}: slice_key(I.WithPiece{v, d, w, piece(k)}, ep)
-    case I.Two{w, _, k, v, _, j}: pair_key(pairing(Bool.not(Bool.xor(w, v)), piece(k), piece(j)))
+    case I.Two{w, _, k, v, _, j}: pair_key(A.pairing(Bool.not(Bool.xor(w, v)), piece(k), piece(j)))
     case _: 16777215
 
 def key(p: C.Position) -> U32:
