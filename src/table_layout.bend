@@ -12,6 +12,27 @@ type Layout is Data:
   FixedPawns{pawns: Pawns.Layout}
   Grouped{groups: Material.Groups, pawns: Material.Pawns}
 
+def slice_id(layout: Layout) -> Material.Slice:
+  match layout:
+    case FixedPawns{s}: Material.Fixed{Pawns.id(s)}
+    case Grouped{gs, ps}: Material.slice_id(Material.tokens(gs, ps))
+
+def pawn_targets(ps: Material.Pawns, tail: List<&2, U32>) -> List<&2, U32>:
+  match ps:
+    case Nil{}: tail
+    case +id <> rest:
+      +ep = Pawns.target(Material.white(id), Material.square(id))
+      List.filter.put(U32, ep, pawn_targets(rest, tail), U32.is_ne(ep, 64))
+
+def ep_targets(layout: Layout) -> List<&2, U32>:
+  match layout:
+    case FixedPawns{+s}:
+      +a = Pawns.first_ep(s)
+      +b = Pawns.second_ep(s)
+      second = List.filter.put(U32, b, [], U32.is_ne(b, 64) && U32.is_ne(a, b))
+      List.filter.put(U32, a, second, U32.is_ne(a, 64))
+    case Grouped{_, ps}: pawn_targets(ps, [])
+
 def extras(layout: Layout, b: C.Board, k: Addr.Key) -> C.Board:
   match layout:
     case FixedPawns{s}: Pawns.extras(s, b, Addr.low(k))

@@ -1,60 +1,27 @@
 import Base
-import ./table_address.bend as Addr
 import ../laws/laws.bend as L
 import ../laws/material.bend as M
 import ../laws/move_rules.bend as C
 import ./five_man_index.bend as I
 import ./five_man_schedule.bend as Plan
-import ./five_man_layers.bend as Layers
 import ./four_man_material.bend as A
 import ./four_man_table.bend as Four
 import ./material_family.bend as Family
 import ./pawn_cache.bend as B
-import ./pawn_index.bend as Pawn
 import ./pawn_schedule.bend as Small
 import ./pawn_table.bend as Lower
 import ./pawn_value.bend as V
 import ./table_layout.bend as Layout
-import ./wdl_trie.bend as T
+import ./table_slice.bend as Slice
 
-# A double push can leave a target for exactly one reply. Every clock-zero
-# plane therefore uses the same ordinary clock-one table for its quiet edges.
-def targets(ps: I.Pawns) -> List<&2, U32>:
-  match ps:
-    case Nil{}: [64]
-    case +id <> rest:
-      +ep = Pawn.target(I.white(id), I.square(id))
-      List.filter.put(U32, ep, targets(rest), U32.is_ne(ep, 64))
+def targets(ps: I.Pawns) -> List<&2, U32>: Layout.pawn_targets(ps, [64])
 
-def planes(eps: List<&2, U32>, +id: I.Slice, +w: Nat, +s: Layout.Layout, +cache: B.Stock, +prev: T.Table, b: B.Book) -> B.Book:
-  match eps:
-    case Nil{}: b
-    case +ep <> rest:
-      k = I.plane_key(id, ep)
-      t = Layers.sweep(w, Addr.one(), Addr.zero(), w, s, ep, cache, 0n, prev)
-      planes(rest, id, w, s, cache, prev, B.insert(I.directory_width(id), k, B.Slice{w, s, ep, t}, b))
+def slice(w: Nat, gs: I.Groups, ps: I.Pawns, cache: B.Stock, book: B.Book) -> B.Book:
+  Slice.generate(w, Layout.Grouped{gs, ps}, cache, book)
 
-def planes_good(+eps: List<&2, U32>, +id: I.Slice, +w: Nat, +s: Layout.Layout, +cache: B.Stock, +prev: T.Table, +b: B.Book,
-                +stock: B.Sound(cache), +valid: B.Valid(w, s, 64, 1n, prev), good: B.Good(b)) -> B.Good(planes(eps, id, w, s, cache, prev, b)):
-  match eps:
-    case Nil{}: good
-    case +ep <> +rest:
-      +k = I.plane_key(id, ep)
-      +e = {B.Slice{w, s, ep, Layers.sweep(w, Addr.one(), Addr.zero(), w, s, ep, cache, 0n, prev)} : B.Entry}
-      proof = Layers.swept(w, Addr.one(), Addr.zero(), w, s, ep, cache, 0n, prev, {==}, valid, stock)
-      planes_good(rest, id, w, s, cache, prev, B.insert(I.directory_width(id), k, e, b), stock, valid, B.inserted(I.directory_width(id), k, e, b, proof, good))
-
-def slice(+w: Nat, +gs: I.Groups, +ps: I.Pawns, +cache: B.Stock, b: B.Book) -> B.Book:
-  +s = {Layout.Grouped{gs, ps} : Layout.Layout}
-  prev = Layers.previous(Nat.is_le(w, 19n), w, s, cache)
-  planes(targets(ps), I.slice_id(I.tokens(gs, ps)), w, s, cache, prev, b)
-
-def slice_good(+w: Nat, +gs: I.Groups, +ps: I.Pawns, +cache: B.Stock, +b: B.Book, +stock: B.Sound(cache), good: B.Good(b)) ->
-    B.Good(slice(w, gs, ps, cache, b)):
-  +s = {Layout.Grouped{gs, ps} : Layout.Layout}
-  +reuse = Nat.is_le(w, 19n)
-  planes_good(targets(ps), I.slice_id(I.tokens(gs, ps)), w, s, cache, Layers.previous(reuse, w, s, cache), b, stock,
-    Layers.previous_good(reuse, w, s, cache, stock), good)
+def slice_good(+w: Nat, +gs: I.Groups, +ps: I.Pawns, +cache: B.Stock, +book: B.Book, sound: B.Sound(cache), good: B.Good(book)) ->
+    B.Good(slice(w, gs, ps, cache, book)):
+  Slice.generated(w, Layout.Grouped{gs, ps}, cache, book, sound, good)
 
 type Builder is Data:
   Builder{width: Nat, groups: I.Groups, lower: B.Book}

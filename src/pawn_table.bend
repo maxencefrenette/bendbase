@@ -1,14 +1,12 @@
 import Base
-import ./table_address.bend as Addr
 import ../laws/laws.bend as L
 import ../laws/move_rules.bend as C
 import ./pawn_index.bend as I
 import ./table_layout.bend as Plane
 import ./pawn_cache.bend as B
-import ./pawn_layers.bend as S
+import ./table_slice.bend as Slice
 import ./pawn_schedule.bend as Plan
 import ./pawn_value.bend as V
-import ./wdl_trie.bend as T
 import ./four_man_material.bend as A
 import ./four_man_index.bend as FourI
 import ./four_man_table.bend as Four
@@ -16,45 +14,12 @@ import ./three_man_index.bend as Index
 import ./three_man_layers.bend as Three
 import ./capture_tables.bend as Lower
 
-# One graph supplies all 100 quiet plies. A double push starts at clock zero
-# and the en passant right expires on the reply, so it only needs one sweep.
-def plane(+w: Nat, +s: I.Layout, +ep: U32, cache: B.Stock, prev: T.Table, current: B.Book, on: Bool) -> B.Book:
-  match on:
-    case False{}: current
-    case True{}:
-      t = S.sweep(0n, prev, S.graph(w, Addr.one(), Addr.zero(), w, Plane.FixedPawns{s}, ep, cache))
-      B.insert(24n, B.slice_key(s, ep), B.Slice{w, Plane.FixedPawns{s}, ep, t}, current)
+def slice(w: Nat, s: I.Layout, cache: B.Stock, book: B.Book) -> B.Book:
+  Slice.generate(w, Plane.FixedPawns{s}, cache, book)
 
-def plane_good(+w: Nat, +s: I.Layout, +ep: U32, +cache: B.Stock, +prev: T.Table, +current: B.Book, +on: Bool,
-               stock: B.Sound(cache), valid: B.Valid(w, Plane.FixedPawns{s}, 64, 1n, prev), good: B.Good(current)) -> B.Good(plane(w, s, ep, cache, prev, current, on)):
-  match on:
-    case False{}: good
-    case True{}:
-      +t = S.sweep(0n, prev, S.graph(w, Addr.one(), Addr.zero(), w, Plane.FixedPawns{s}, ep, cache))
-      B.inserted(24n, B.slice_key(s, ep), B.Slice{w, Plane.FixedPawns{s}, ep, t}, current, S.swept(w, Addr.one(), Addr.zero(), w, Plane.FixedPawns{s}, ep, cache, 0n, prev, {==}, valid, stock), good)
-
-def slice(+w: Nat, +s: I.Layout, +cache: B.Stock, current: B.Book) -> B.Book:
-  +g = S.graph(w, Addr.one(), Addr.zero(), w, Plane.FixedPawns{s}, 64, cache)
-  +prev = S.layers(99n, 1n, g)
-  normal = B.insert(24n, B.slice_key(s, 64), B.Slice{w, Plane.FixedPawns{s}, 64, S.sweep(0n, prev, g)}, current)
-  +a = I.first_ep(s)
-  +b = I.second_ep(s)
-  first = plane(w, s, a, cache, prev, normal, U32.is_ne(a, 64))
-  plane(w, s, b, cache, prev, first, U32.is_ne(b, 64) && U32.is_ne(a, b))
-
-def slice_good(+w: Nat, +s: I.Layout, +cache: B.Stock, +current: B.Book, +stock: B.Sound(cache), good: B.Good(current)) -> B.Good(slice(w, s, cache, current)):
-  +g = S.graph(w, Addr.one(), Addr.zero(), w, Plane.FixedPawns{s}, 64, cache)
-  +prev = S.layers(99n, 1n, g)
-  +valid = S.iterated(99n, 1n, w, Plane.FixedPawns{s}, cache, {==}, stock)
-  +t = S.sweep(0n, prev, g)
-  +e = {B.Slice{w, Plane.FixedPawns{s}, 64, t} : B.Entry}
-  +normal = B.insert(24n, B.slice_key(s, 64), e, current)
-  ng = B.inserted(24n, B.slice_key(s, 64), e, current, S.swept(w, Addr.one(), Addr.zero(), w, Plane.FixedPawns{s}, 64, cache, 0n, prev, {==}, valid, stock), good)
-  +a = I.first_ep(s)
-  +b = I.second_ep(s)
-  +first = plane(w, s, a, cache, prev, normal, U32.is_ne(a, 64))
-  fg = plane_good(w, s, a, cache, prev, normal, U32.is_ne(a, 64), stock, valid, ng)
-  plane_good(w, s, b, cache, prev, first, U32.is_ne(b, 64) && U32.is_ne(a, b), stock, valid, fg)
+def slice_good(+w: Nat, +s: I.Layout, +cache: B.Stock, +book: B.Book, sound: B.Sound(cache), good: B.Good(book)) ->
+    B.Good(slice(w, s, cache, book)):
+  Slice.generated(w, Plane.FixedPawns{s}, cache, book, sound, good)
 
 def fill(xs: List<&2, I.Layout>, +width: Nat, +lower: B.Book, +current: B.Book) -> B.Book:
   match xs:

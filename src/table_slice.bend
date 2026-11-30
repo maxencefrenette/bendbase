@@ -1,0 +1,78 @@
+import Base
+import ./five_man_index.bend as Index
+import ./five_man_layers.bend as Stream
+import ./pawn_cache.bend as B
+import ./pawn_layers.bend as Cached
+import ./table_address.bend as Addr
+import ./table_layout.bend as Layout
+import ./wdl_trie.bend as T
+
+def store(+id: Index.Slice, w: Nat, s: Layout.Layout, +ep: U32, t: T.Table, book: B.Book) -> B.Book:
+  B.insert(Index.directory_width(id), Index.plane_key(id, ep), B.Slice{w, s, ep, t}, book)
+
+def stored(+id: Index.Slice, +w: Nat, +s: Layout.Layout, +ep: U32, +t: T.Table, +book: B.Book,
+           valid: B.Valid(w, s, ep, 0n, t), good: B.Good(book)) -> B.Good(store(id, w, s, ep, t, book)):
+  B.inserted(Index.directory_width(id), Index.plane_key(id, ep), B.Slice{w, s, ep, t}, book, valid, good)
+
+# An en passant right expires on the reply. Every target gets one clock-zero
+# sweep using the ordinary clock-one table. The ordinary plane always exists.
+def planes(eps: List<&2, U32>, +id: Index.Slice, +w: Nat, +s: Layout.Layout, +cache: B.Stock,
+           +next: T.Table, ordinary: T.Table, book: B.Book) -> B.Book:
+  match eps:
+    case Nil{}: store(id, w, s, 64, ordinary, book)
+    case +ep <> rest:
+      t = Stream.sweep(w, Addr.one(), Addr.zero(), w, s, ep, cache, 0n, next)
+      planes(rest, id, w, s, cache, next, ordinary, store(id, w, s, ep, t, book))
+
+def planes_good(+eps: List<&2, U32>, +id: Index.Slice, +w: Nat, +s: Layout.Layout, +cache: B.Stock,
+                +next: T.Table, +ordinary: T.Table, +book: B.Book, +sound: B.Sound(cache),
+                +one: B.Valid(w, s, 64, 1n, next), zero: B.Valid(w, s, 64, 0n, ordinary), good: B.Good(book)) ->
+    B.Good(planes(eps, id, w, s, cache, next, ordinary, book)):
+  match eps:
+    case Nil{}: stored(id, w, s, 64, ordinary, book, zero, good)
+    case +ep <> +rest:
+      +t = Stream.sweep(w, Addr.one(), Addr.zero(), w, s, ep, cache, 0n, next)
+      valid = Stream.swept(w, Addr.one(), Addr.zero(), w, s, ep, cache, 0n, next, {==}, one, sound)
+      planes_good(rest, id, w, s, cache, next, ordinary, store(id, w, s, ep, t, book), sound, one, zero,
+        stored(id, w, s, ep, t, book, valid, good))
+
+# Reuse one move graph through clock zero when it fits. Wider slices build
+# and score each vertex in the same sweep to bound temporary storage.
+def build(reuse: Bool, +w: Nat, +s: Layout.Layout, +cache: B.Stock, book: B.Book) -> B.Book:
+  match reuse:
+    case True{}:
+      +g = Cached.graph(w, Addr.one(), Addr.zero(), w, s, 64, cache)
+      +next = Cached.layers(99n, 1n, g)
+      planes(Layout.ep_targets(s), Layout.slice_id(s), w, s, cache, next, Cached.sweep(0n, next, g), book)
+    case False{}:
+      +next = Stream.layers(99n, 1n, w, s, cache)
+      ordinary = Stream.sweep(w, Addr.one(), Addr.zero(), w, s, 64, cache, 0n, next)
+      planes(Layout.ep_targets(s), Layout.slice_id(s), w, s, cache, next, ordinary, book)
+
+def same_book(+reuse: Bool, +w: Nat, +s: Layout.Layout, +cache: B.Stock, +book: B.Book) ->
+    {build(False{}, w, s, cache, book) == build(reuse, w, s, cache, book) : B.Book}:
+  match reuse:
+    case False{}: {==}
+    case True{}:
+      +g = Cached.graph(w, Addr.one(), Addr.zero(), w, s, 64, cache)
+      +eps = Layout.ep_targets(s)
+      +id = Layout.slice_id(s)
+      %Stream.same_layers(99n, 1n, w, s, cache) :
+        {planes(eps, id, w, s, cache, _, Stream.layers(100n, 0n, w, s, cache), book) == build(True{}, w, s, cache, book) : B.Book}
+      %Stream.same_layers(100n, 0n, w, s, cache) :
+        {planes(eps, id, w, s, cache, Cached.layers(99n, 1n, g), _, book) == build(True{}, w, s, cache, book) : B.Book}
+      {==}
+
+# Thirteen address bits cover the kings and turn. One mobile officer adds six.
+def reuse_graph(width: Nat) -> Bool: Nat.is_le(width, 19n)
+
+def generate(+w: Nat, s: Layout.Layout, cache: B.Stock, book: B.Book) -> B.Book:
+  build(reuse_graph(w), w, s, cache, book)
+
+def generated(+w: Nat, +s: Layout.Layout, +cache: B.Stock, +book: B.Book, +sound: B.Sound(cache), good: B.Good(book)) ->
+    B.Good(generate(w, s, cache, book)):
+  %same_book(reuse_graph(w), w, s, cache, book) : B.Good(_)
+  +next = Stream.layers(99n, 1n, w, s, cache)
+  +one = Stream.iterated(99n, 1n, w, s, cache, {==}, sound)
+  zero = Stream.swept(w, Addr.one(), Addr.zero(), w, s, 64, cache, 0n, next, {==}, one, sound)
+  planes_good(Layout.ep_targets(s), Layout.slice_id(s), w, s, cache, next, Stream.layers(100n, 0n, w, s, cache), book, sound, one, zero, good)

@@ -219,6 +219,7 @@ def ep_code(rank: U32, file: U32) -> U32:
 # slices use bit 12 as a tag with bits 13..15 clear, disjoint from those
 # layouts and from the single-piece, pair and fixed-pawn directories.
 type Slice is Data:
+  Fixed{id: U32}
   Triple{id: U32}
   Quad{id: U32}
   Ranked{lo: U32, hi: U32}
@@ -226,6 +227,7 @@ type Slice is Data:
 
 def plane_key(slice: Slice, +ep: U32) -> Addr.Key:
   match slice:
+    case Fixed{id}: Addr.small(U32.or(id, U32.shln(ep, 16n)))
     case Triple{id}: Addr.small(U32.or(id, U32.shln(ep, 23n)))
     case Quad{id}: Addr.small(U32.or(id, U32.shln(ep_code(C.rank(ep), C.file(ep)), 27n)))
     case Ranked{lo, hi}: Addr.Words{lo, U32.or(hi, U32.shln(ep_code(C.rank(ep), C.file(ep)), 11n))}
@@ -233,6 +235,7 @@ def plane_key(slice: Slice, +ep: U32) -> Addr.Key:
 
 def directory_width(slice: Slice) -> Nat:
   match slice:
+    case Fixed{_}: 24n
     case Triple{_}: 30n
     case Quad{_}: 32n
     case _: 48n

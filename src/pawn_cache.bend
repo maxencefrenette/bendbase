@@ -251,7 +251,7 @@ def roots_good(+n: Nat, +b: Book, good: Good(b)) -> Good(roots(n, b)):
       (roots_good(d, l, lg), roots_good(d, r, rg))
 
 def slice_key(s: I.Layout, ep: U32) -> Addr.Key:
-  Addr.small(U32.or(I.id(s), U32.shln(ep, 16n)))
+  Grouped.plane_key(Grouped.Fixed{I.id(s)}, ep)
 
 def pair_key(a: A.Pairing) -> Addr.Key:
   match a:
