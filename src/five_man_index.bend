@@ -230,7 +230,7 @@ def plane_key(slice: Slice, +ep: U32) -> Addr.Key:
     case Fixed{id}: Addr.small(U32.or(id, U32.shln(ep, 16n)))
     case Triple{id}: Addr.small(U32.or(id, U32.shln(ep, 23n)))
     case Quad{id}: Addr.small(U32.or(id, U32.shln(ep_code(C.rank(ep), C.file(ep)), 27n)))
-    case Ranked{lo, hi}: Addr.Words{lo, U32.or(hi, U32.shln(ep_code(C.rank(ep), C.file(ep)), 11n))}
+    case Ranked{lo, hi}: Addr.Words{lo, U32.or(hi, U32.shln(ep_code(C.rank(ep), C.file(ep)), 11n)), 0}
     case Outside{}: Addr.small(16777215)
 
 def directory_width(slice: Slice) -> Nat:

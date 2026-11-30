@@ -13,6 +13,7 @@ import ./three_man_index.bend as Three
 import ./three_man_value.bend as V
 import ./move_exact.bend as E
 import ./king_safety.bend as K
+import ./castling.bend as Castle
 
 type Layout is Data:
   Layout{pair: M.Pairing, owner: Bool, width: Nat}
@@ -29,9 +30,9 @@ def key(layout: Layout, p: C.Position) -> Addr.Key:
   match layout:
     case Layout{pair, _, _}: Addr.small(I.address(I.key(pair, p)))
 
-def usable(layout: Layout, k: Addr.Key, p: C.Position) -> Bool:
+def usable(layout: Layout, k: Addr.Key, +p: C.Position) -> Bool:
   match layout:
-    case Layout{pair, _, _}: I.used(pair, Addr.low(k)) && Bool.not(W.single(W.pieces(p)))
+    case Layout{pair, _, _}: (I.used(pair, Addr.low(k)) && Castle.consistent(p)) && Bool.not(W.single(W.pieces(p)))
 
 def enabled(+layout: Layout, +k: Addr.Key) -> Bool:
   usable(layout, k, position(layout, k, 0n))

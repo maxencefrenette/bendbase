@@ -106,18 +106,45 @@ law optimal_play:
   {value(p) == best_child(~q => flip(value(q)), moves(p)) : WDL}
 
 law Table:
-  Type
+  Data
+
+type TableKind is Data:
+  WithoutCastling{}
+  WithCastling{}
+
+def castling_kind(p: Chess.Position) -> TableKind:
+  match p:
+    case Chess.Pos{_, _, rights, _, _}:
+      Bool.pick(TableKind, U32.is_eq(U32.and(rights, 15), 0), WithoutCastling{}, WithCastling{})
+
+def same_kind(a: TableKind, b: TableKind) -> Bool:
+  match a b:
+    case WithoutCastling{} WithoutCastling{}: True{}
+    case WithCastling{} WithCastling{}: True{}
+    case _ _: False{}
+
+law generate_table:
+  for material: Material.Class
+  for kind: TableKind
+  Table
 
 law generate:
   for material: Material.Class
   Table
+
+law ordinary_table:
+  for +material: Material.Class
+  {generate(material) == generate_table(material, WithoutCastling{}) : Table}
 
 law probe:
   for t: Table
   for p: Chess.Position
   Maybe<WDL>
 
+# En passant is part of the position in either table kind.
 law tablebase_correct:
   for +p: Chess.Position
+  for +kind: TableKind
   for domain: Covered(p)
-  {probe(generate(material_of(p)), p) == Some{value(p)} : Maybe<WDL>}
+  {probe(generate_table(material_of(p), kind), p) ==
+    Bool.pick(Maybe<WDL>, same_kind(kind, castling_kind(p)), Some{value(p)}, None{}) : Maybe<WDL>}

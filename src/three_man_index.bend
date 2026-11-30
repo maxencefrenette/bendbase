@@ -3,13 +3,12 @@ import ../laws/move_rules.bend as C
 import ./kvk_move.bend as Move
 import ./four_man_material.bend as A
 
-# The low 20 bits index a material table: three squares, owner, and turn.
-# The high bits identify which extra man to reconstruct.
+# The low 20 bits hold the squares, owner and turn. Four castling bits follow.
 def kind_prefix(k: C.KindOfMan) -> U32:
   match k:
-    case C.Bishop{}: 1048576
-    case C.Knight{}: 2097152
-    case C.Rook{}: 3145728
+    case C.Bishop{}: 16777216
+    case C.Knight{}: 33554432
+    case C.Rook{}: 50331648
     case _: 0
 
 def prefix(piece: A.Piece) -> U32:
@@ -42,10 +41,23 @@ def squares(board: C.Board, +s: U32) -> U32:
 
 def key(p: C.Position) -> U32:
   match p:
-    case C.Pos{board, white, _, _, _}: U32.or(squares(board, 0), C.choose(white, 524288, 0))
+    case C.Pos{board, white, rights, _, _}:
+      U32.or(squares(board, 0), U32.or(C.choose(white, 524288, 0), U32.shln(U32.and(rights, 15), 20n)))
+
+def piece_code(k: U32) -> U32: U32.shrn(k, 24n)
+
+def rights(k: U32) -> U32: U32.and(U32.shrn(k, 20n), 15)
 
 def bit(+k: U32, mask: U32) -> Bool:
   U32.is_ne(U32.and(k, mask), 0)
+
+# With one extra man, at most one of the four rights can exist.
+def rook_right(+k: U32) -> U32:
+  +white = bit(k, 262144)
+  king = U32.and(C.choose(white, k, U32.shrn(k, 6n)), 63)
+  corner = C.rook_bit(U32.and(U32.shrn(k, 12n), 63))
+  C.choose(U32.is_eq(piece_code(k), 3) && U32.is_eq(king, C.choose(white, 4, 60)),
+           U32.and(corner, C.choose(white, 3, 12)), 0)
 
 def unpack(+k: U32, h: Nat) -> C.Position:
   +white = U32.and(k, 63)
@@ -53,7 +65,7 @@ def unpack(+k: U32, h: Nat) -> C.Position:
   +extra = U32.and(U32.shrn(k, 12n), 63)
   board = List.replicate(C.Cell, 64n, C.Vacant{})
   kings = C.put(C.put(board, white, C.Man{True{}, C.King{}}), black, C.Man{False{}, C.King{}})
-  C.Pos{C.put(kings, extra, C.Man{bit(k, 262144), decode(U32.shrn(k, 20n))}), bit(k, 524288), 0, 64, h}
+  C.Pos{C.put(kings, extra, C.Man{bit(k, 262144), decode(piece_code(k))}), bit(k, 524288), rights(k), 64, h}
 
 def position(k: U32, h: Nat) -> C.Position:
   match k:

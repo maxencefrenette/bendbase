@@ -3,6 +3,7 @@ import ../laws/laws.bend as L
 import ../laws/move_rules.bend as C
 import ./pawn_index.bend as I
 import ./table_layout.bend as Plane
+import ./castling.bend as Castle
 import ./pawn_cache.bend as B
 import ./table_slice.bend as Slice
 import ./pawn_schedule.bend as Plan
@@ -14,27 +15,27 @@ import ./three_man_index.bend as Index
 import ./three_man_layers.bend as Three
 import ./capture_tables.bend as Lower
 
-def slice(w: Nat, s: I.Layout, cache: B.Stock, book: B.Book) -> B.Book:
-  Slice.generate(w, Plane.FixedPawns{s}, cache, book)
+def slice(+kind: L.TableKind, w: Nat, s: I.Layout, cache: B.Stock, book: B.Book) -> B.Book:
+  Slice.generate(w, Plane.Layout{kind, Plane.FixedPawns{s}}, cache, book)
 
-def slice_good(+w: Nat, +s: I.Layout, +cache: B.Stock, +book: B.Book, sound: B.Sound(cache), good: B.Good(book)) ->
-    B.Good(slice(w, s, cache, book)):
-  Slice.generated(w, Plane.FixedPawns{s}, cache, book, sound, good)
+def slice_good(+kind: L.TableKind, +w: Nat, +s: I.Layout, +cache: B.Stock, +book: B.Book, sound: B.Sound(cache), good: B.Good(book)) ->
+    B.Good(slice(kind, w, s, cache, book)):
+  Slice.generated(w, Plane.Layout{kind, Plane.FixedPawns{s}}, cache, book, sound, good)
 
-def fill(xs: List<&2, I.Layout>, +width: Nat, +lower: B.Book, +current: B.Book) -> B.Book:
+def fill(+kind: L.TableKind, xs: List<&2, I.Layout>, +width: Nat, +lower: B.Book, +current: B.Book) -> B.Book:
   match xs:
     case Nil{}: current
     case +s <> rest:
-      fill(rest, width, lower, slice(Nat.min(width, I.width(s)), s, B.Stock{lower, current}, current))
+      fill(kind, rest, width, lower, slice(kind, Nat.min(width, Castle.width(kind, I.width(s))), s, B.Stock{lower, current}, current))
 
-def filled(+xs: List<&2, I.Layout>, +width: Nat, +lower: B.Book, +current: B.Book, +base: B.Good(lower), +good: B.Good(current)) ->
-    B.Good(fill(xs, width, lower, current)):
+def filled(+kind: L.TableKind, +xs: List<&2, I.Layout>, +width: Nat, +lower: B.Book, +current: B.Book, +base: B.Good(lower), +good: B.Good(current)) ->
+    B.Good(fill(kind, xs, width, lower, current)):
   match xs:
     case Nil{}: good
     case +s <> +rest:
-      +w = Nat.min(width, I.width(s))
+      +w = Nat.min(width, Castle.width(kind, I.width(s)))
       +cache = {B.Stock{lower, current} : B.Stock}
-      filled(rest, width, lower, slice(w, s, cache, current), base, slice_good(w, s, cache, current, (base, good), good))
+      filled(kind, rest, width, lower, slice(kind, w, s, cache, current), base, slice_good(kind, w, s, cache, current, (base, good), good))
 
 def singles(xs: List<&2, A.Piece>, +w: Nat, b: B.Book) -> B.Book:
   match xs:
@@ -96,34 +97,34 @@ def pairs_good(+xs: List<&2, A.Pairing>, +w: Nat, +base: B.Book, +b: B.Book, +va
       pairs_good(tail, w, base, B.insert(24n, B.pair_key(p), e, b), valid,
         B.inserted(24n, B.pair_key(p), e, b, Four.built(w, p, cache, same, capture_good(base, p, valid)), good))
 
-def groups(xs: List<&2, Plan.Group>, +w: Nat, b: B.Book) -> B.Book:
+def groups(+kind: L.TableKind, xs: List<&2, Plan.Group>, +w: Nat, b: B.Book) -> B.Book:
   match xs:
     case Nil{}: b
-    case g <> rest: groups(rest, w, fill(Plan.layouts(g), w, B.Empty{}, b))
+    case g <> rest: groups(kind, rest, w, fill(kind, Plan.layouts(g), w, B.Empty{}, b))
 
-def groups_good(+xs: List<&2, Plan.Group>, +w: Nat, +b: B.Book, good: B.Good(b)) -> B.Good(groups(xs, w, b)):
+def groups_good(+kind: L.TableKind, +xs: List<&2, Plan.Group>, +w: Nat, +b: B.Book, good: B.Good(b)) -> B.Good(groups(kind, xs, w, b)):
   match xs:
     case Nil{}: good
     case +g <> +rest:
       +ls = Plan.layouts(g)
-      groups_good(rest, w, fill(ls, w, B.Empty{}, b), filled(ls, w, B.Empty{}, b, Unit{}, good))
+      groups_good(kind, rest, w, fill(kind, ls, w, B.Empty{}, b), filled(kind, ls, w, B.Empty{}, b, Unit{}, good))
 
-def generate(+width: Nat, four_width: Nat, three_width: Nat, +p: A.PawnEnding) -> B.Book:
+def generate(+kind: L.TableKind, +width: Nat, four_width: Nat, three_width: Nat, +p: A.PawnEnding) -> B.Book:
   +g = Plan.group(p)
   +base = singles(Plan.officers(), three_width, B.Empty{})
   promoted = pairs(Plan.promotions(g), four_width, base, base)
-  lower_tables = groups(Plan.dependencies(g), width, promoted)
-  B.roots(16n, fill(Plan.layouts(g), width, lower_tables, B.Empty{}))
+  lower_tables = groups(kind, Plan.dependencies(g), width, promoted)
+  fill(kind, Plan.layouts(g), width, lower_tables, B.Empty{})
 
-def generated(+width: Nat, +four_width: Nat, +three_width: Nat, +p: A.PawnEnding) -> B.Good(generate(width, four_width, three_width, p)):
+def generated(+kind: L.TableKind, +width: Nat, +four_width: Nat, +three_width: Nat, +p: A.PawnEnding) -> B.Good(generate(kind, width, four_width, three_width, p)):
   +g = Plan.group(p)
   +base = singles(Plan.officers(), three_width, B.Empty{})
   +bg = singles_good(Plan.officers(), three_width, B.Empty{}, Unit{})
   +promoted = pairs(Plan.promotions(g), four_width, base, base)
   pg = pairs_good(Plan.promotions(g), four_width, base, base, bg, bg)
   +deps = Plan.dependencies(g)
-  +lower_tables = groups(deps, width, promoted)
-  B.roots_good(16n, fill(Plan.layouts(g), width, lower_tables, B.Empty{}), filled(Plan.layouts(g), width, lower_tables, B.Empty{}, groups_good(deps, width, promoted, pg), Unit{}))
+  +lower_tables = groups(kind, deps, width, promoted)
+  filled(kind, Plan.layouts(g), width, lower_tables, B.Empty{}, groups_good(kind, deps, width, promoted, pg), Unit{})
 
 def belongs(pair: A.PawnEnding, p: C.Position) -> Bool:
   Four.matches(A.pawn_material(pair), Four.admissible, p)
@@ -149,8 +150,8 @@ def answer(inside: Bool, b: B.Book, +p: C.Position) -> Maybe<L.WDL>:
 def probe(+pair: A.PawnEnding, b: B.Book, +p: C.Position) -> Maybe<L.WDL>:
   answer(belongs(pair, p), b, p)
 
-def correct(+w: Nat, +four: Nat, +three: Nat, +pair: A.PawnEnding, +p: C.Position, root: A.Playable(A.pawn_material(pair), p)) ->
-    {probe(pair, generate(w, four, three, pair), p) == Some{V.value(p)} : Maybe<L.WDL>}:
-  +b = generate(w, four, three, pair)
+def correct(+kind: L.TableKind, +w: Nat, +four: Nat, +three: Nat, +pair: A.PawnEnding, +p: C.Position, root: A.Playable(A.pawn_material(pair), p)) ->
+    {probe(pair, generate(kind, w, four, three, pair), p) == Some{V.value(p)} : Maybe<L.WDL>}:
+  +b = generate(kind, w, four, three, pair)
   %Equal.sym(Bool, belongs(pair, p), True{}, member(pair, p, root)) : {answer(_, b, p) == Some{V.value(p)} : Maybe<L.WDL>}
-  Equal.cong(L.WDL, Maybe<L.WDL>, v => Some{v}, score(b, p, C.clock(p)), V.value(p), score_correct(b, p, C.clock(p), {==}, generated(w, four, three, pair)))
+  Equal.cong(L.WDL, Maybe<L.WDL>, v => Some{v}, score(b, p, C.clock(p)), V.value(p), score_correct(b, p, C.clock(p), {==}, generated(kind, w, four, three, pair)))

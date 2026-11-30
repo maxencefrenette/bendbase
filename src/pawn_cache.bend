@@ -223,33 +223,6 @@ def found(+b: Book, +k: Addr.Key, good: Good(b)) -> Found(find(b, k)):
       (a, c) = good
       found_side(Addr.odd(k), x => find(l, Addr.half(k)), x => find(r, Addr.half(k)), found(l, Addr.half(k), a), found(r, Addr.half(k), c))
 
-# Keep the layout bits and select the ordinary en passant value at each leaf.
-def leaf(m: Maybe<&2, Entry>) -> Book:
-  match m:
-    case None{}: Empty{}
-    case Some{e}: Leaf{e}
-
-def leaf_good(+m: Maybe<&2, Entry>, good: Found(m)) -> Good(leaf(m)):
-  match m:
-    case None{}: Unit{}
-    case Some{e}: good
-
-def roots(n: Nat, b: Book) -> Book:
-  match n b:
-    case 0n b: leaf(find(b, Addr.small(64)))
-    case 1n+_ Empty{}: Empty{}
-    case 1n+_ Leaf{e}: Leaf{e}
-    case 1n++d Branch{l, r}: Branch{roots(d, l), roots(d, r)}
-
-def roots_good(+n: Nat, +b: Book, good: Good(b)) -> Good(roots(n, b)):
-  match n b:
-    case 0n +b: leaf_good(find(b, Addr.small(64)), found(b, Addr.small(64), good))
-    case 1n+_ Empty{}: Unit{}
-    case 1n+_ Leaf{e}: good
-    case 1n++d Branch{+l, +r}:
-      (lg, rg) = good
-      (roots_good(d, l, lg), roots_good(d, r, rg))
-
 def slice_key(s: I.Layout, ep: U32) -> Addr.Key:
   Grouped.plane_key(Grouped.Fixed{I.id(s)}, ep)
 

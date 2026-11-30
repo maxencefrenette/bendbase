@@ -24,6 +24,7 @@ import ./pawnless_moves.bend as P
 import ./pawn_value.bend as PV
 import ./pawn_table.bend as PT
 import ./pawn_cache.bend as PC
+import ./castling.bend as Castle
 
 # Removing an initial segment of the caller's move list preserves the
 # reference guarantees for all matching entries in the remaining segment.
@@ -178,22 +179,27 @@ type Tablebase is Data:
   Outside{}
   Kings{table: Table.Table}
   ThreeMan{piece: A.Piece, table: Layers.Table}
-  FourMan{pair: A.Pairing, tables: FT.Tables}
+  FourMan{width: Nat, pair: A.Pairing, tables: FT.Tables}
   PawnTable{pair: A.PawnEnding, tables: PC.Book}
   GroupedTable{material: M.Class, tables: PC.Book}
 
-def Laws.Table():
-  Tablebase
+type Generated is Data:
+  Generated{kind: Laws.TableKind, table: Tablebase}
 
-def build(make: @+prefix:U32 -> Layers.Table, four: @+pair:A.Pairing -> FT.Tables, pawn: @+pair:A.PawnEnding -> PC.Book, material: A.Family) -> Tablebase:
+def Laws.Table():
+  Generated
+
+def build(width: Nat, make: @+prefix:U32 -> Layers.Table, four: @+pair:A.Pairing -> FT.Tables, pawn: @+pair:A.PawnEnding -> PC.Book, material: A.Family) -> Tablebase:
   match material:
     case A.Kings{}: Kings{Table.generate()}
     case A.Three{+piece}: ThreeMan{piece, make(I.prefix(piece))}
-    case A.Four{+pair}: FourMan{pair, four(pair)}
+    case A.Four{+pair}: FourMan{width, pair, four(pair)}
     case A.Pawns{+pair}: PawnTable{pair, pawn(pair)}
 
-def generate(material: A.Family) -> Tablebase:
-  build(Layers.generate(20n, 100n, 0n), FT.generate(25n, 20n), PT.generate(19n, 25n, 20n), material)
+def generate(+kind: Laws.TableKind, material: A.Family) -> Tablebase:
+  +three = Castle.width(kind, 20n)
+  +four = Castle.width(kind, 25n)
+  build(four, Layers.generate(three, 100n, 0n), FT.generate(four, three), PT.generate(kind, Castle.width(kind, 19n), four, three), material)
 
 def generate_grouped(make: @+c:M.Class -> PC.Book, material: M.Class, supported: Bool) -> Tablebase:
   match supported:
@@ -202,28 +208,45 @@ def generate_grouped(make: @+c:M.Class -> PC.Book, material: M.Class, supported:
       GroupedTable{c, make(c)}
     case False{}: Outside{}
 
-def generate_class(+material: M.Class, small: Bool) -> Tablebase:
+def generate_class(+kind: Laws.TableKind, +material: M.Class, small: Bool) -> Tablebase:
   match small:
-    case True{}: generate(Family.family(material))
-    case False{}: generate_grouped(Grouped.full, material, M.supported(material))
+    case True{}: generate(kind, Family.family(material))
+    case False{}: generate_grouped(Grouped.full(kind), material, M.supported(material))
+
+def Laws.generate_table(material, kind):
+  +m = {material : M.Class}
+  +k = {kind : Laws.TableKind}
+  Generated{k, generate_class(k, m, Family.small_size(M.piece_count(m)))}
 
 def Laws.generate(material):
-  +m = {material : M.Class}
-  generate_class(m, Family.small_size(M.piece_count(m)))
+  Laws.generate_table(material, Laws.WithoutCastling{})
+
+def Laws.ordinary_table(material): {==}
 
 def as_wdl(a: Table.Answer) -> Maybe<Laws.WDL>:
   match a:
     case Table.Draw{}: Some{Laws.Draw{}}
     case Table.Outside{}: None{}
 
-def Laws.probe(t, p):
+def probe_material(t: Tablebase, p: C.Position) -> Maybe<Laws.WDL>:
   match t:
     case Outside{}: None{}
     case Kings{table}: as_wdl(Table.probe(table, p))
     case ThreeMan{piece, table}: QT.probe(piece, table, p)
-    case FourMan{pair, tables}: FT.probe(25n, pair, tables, p)
+    case FourMan{width, pair, tables}: FT.probe(width, pair, tables, p)
     case PawnTable{pair, tables}: PT.probe(pair, tables, p)
     case GroupedTable{material, tables}: Grouped.probe(material, tables, p)
+
+def probe_kind(matches: Bool, table: Tablebase, p: C.Position) -> Maybe<Laws.WDL>:
+  match matches:
+    case True{}: probe_material(table, p)
+    case False{}: None{}
+
+def Laws.probe(t, p):
+  match t:
+    case Generated{kind, table}:
+      +pos = {p : C.Position}
+      probe_kind(Laws.same_kind(kind, Laws.castling_kind(pos)), table, pos)
 
 def covered(+c: M.Class, eq: {c == B.material() : M.Class}) -> {Table.covers(c) == True{} : Bool}:
   %Equal.sym(M.Class, c, B.material(), eq) : {Table.covers(_) == True{} : Bool}
@@ -246,14 +269,14 @@ def member_at(+p: C.Position, root: A.Playable(B.material(), p)) -> {Table.belon
       member_on(M.admissible, board, white, rights, ep, clock, material, admissible)
 
 def probe_member(+p: C.Position, root: A.Playable(B.material(), p)) ->
-    {Laws.probe(Kings{Table.generate()}, p) == Some{Laws.Draw{}} : Maybe<Laws.WDL>}:
+    {probe_material(Kings{Table.generate()}, p) == Some{Laws.Draw{}} : Maybe<Laws.WDL>}:
   hit(Table.belongs(M.admissible, p), member_at(p, root))
 
 def probe_value(~score: C.Position -> Laws.WDL, +p: C.Position,
-               hit: {Laws.probe(Kings{Table.generate()}, p) == Some{Laws.Draw{}} : Maybe<Laws.WDL>},
+               hit: {probe_material(Kings{Table.generate()}, p) == Some{Laws.Draw{}} : Maybe<Laws.WDL>},
                draw: {score(p) == Laws.Draw{} : Laws.WDL}) ->
-    {Laws.probe(Kings{Table.generate()}, p) == Some{score(p)} : Maybe<Laws.WDL>}:
-  %Equal.sym(Laws.WDL, score(p), Laws.Draw{}, draw) : {Laws.probe(Kings{Table.generate()}, p) == Some{_} : Maybe<Laws.WDL>}
+    {probe_material(Kings{Table.generate()}, p) == Some{score(p)} : Maybe<Laws.WDL>}:
+  %Equal.sym(Laws.WDL, score(p), Laws.Draw{}, draw) : {probe_material(Kings{Table.generate()}, p) == Some{_} : Maybe<Laws.WDL>}
   hit
 
 def Laws.moves(p):
@@ -566,7 +589,7 @@ def three_correct(make: @+prefix:U32 -> Layers.Table, +x: A.Piece, +p: C.Positio
       generated(x, pos, (cls, admitted))
 
 def kings_correct(+p: C.Position, root: A.Playable(B.material(), p)) ->
-    {Laws.probe(Kings{Table.generate()}, p) == Some{Laws.value(p)} : Maybe<Laws.WDL>}:
+    {probe_material(Kings{Table.generate()}, p) == Some{Laws.value(p)} : Maybe<Laws.WDL>}:
   match p:
     case C.Pos{+b, +w, +r, +ep, +h}:
       (mat, adm) = root
@@ -577,9 +600,9 @@ def kings_correct(+p: C.Position, root: A.Playable(B.material(), p)) ->
       probe_value(~Laws.value, pos, probe_member(pos, (cls, admitted)), Equal.trans(Laws.WDL, PV.value(pos), F.value(pos), Laws.Draw{},
         PV.old_score(pos, PV.old(W.pieces(pos), bare_room(pos, inv))), invariant_value(pos, inv)))
 
-def four_correct(four: @+pair:A.Pairing -> FT.Tables, +pair: A.Pairing, +p: C.Position, root: A.Playable(A.material(pair), p),
-    generated: @+a:A.Pairing -> @+q:C.Position -> A.Playable(A.material(a), q) -> {FT.probe(25n, a, four(a), q) == Some{F.value(q)} : Maybe<Laws.WDL>}) ->
-    {FT.probe(25n, pair, four(pair), p) == Some{PV.value(p)} : Maybe<Laws.WDL>}:
+def four_correct(+width: Nat, four: @+pair:A.Pairing -> FT.Tables, +pair: A.Pairing, +p: C.Position, root: A.Playable(A.material(pair), p),
+    generated: @+a:A.Pairing -> @+q:C.Position -> A.Playable(A.material(a), q) -> {FT.probe(width, a, four(a), q) == Some{F.value(q)} : Maybe<Laws.WDL>}) ->
+    {FT.probe(width, pair, four(pair), p) == Some{PV.value(p)} : Maybe<Laws.WDL>}:
   match p:
     case C.Pos{+b, +w, +r, +ep, +h}:
       (mat, ok) = root
@@ -587,53 +610,66 @@ def four_correct(four: @+pair:A.Pairing -> FT.Tables, +pair: A.Pairing, +p: C.Po
       +pos = {C.Pos{b, w, r, ep, h} : C.Position}
       two = Equal.trans(Nat, W.board(b), W.total(A.material(pair)), 2n, W.classified(b, A.material(pair), cls), A.two(pair))
       %Equal.sym(Laws.WDL, PV.value(pos), F.value(pos), PV.old_score(pos, PV.old(W.pieces(pos), two_bound(W.pieces(pos), two)))) :
-        {FT.probe(25n, pair, four(pair), pos) == Some{_} : Maybe<Laws.WDL>}
+        {FT.probe(width, pair, four(pair), pos) == Some{_} : Maybe<Laws.WDL>}
       generated(pair, pos, (cls, ok))
 
-def table_correct(make: @+prefix:U32 -> Layers.Table, four: @+pair:A.Pairing -> FT.Tables, pawn: @+pair:A.PawnEnding -> PC.Book, +family: A.Family, +p: C.Position, root: A.Playable(A.domain(family), p),
+def table_correct(+width: Nat, make: @+prefix:U32 -> Layers.Table, four: @+pair:A.Pairing -> FT.Tables, pawn: @+pair:A.PawnEnding -> PC.Book, +family: A.Family, +p: C.Position, root: A.Playable(A.domain(family), p),
     three_ok: @+piece:A.Piece -> @+q:C.Position -> A.Playable(A.single_material(piece), q) ->
       {QT.probe(piece, make(I.prefix(piece)), q) == Some{V.value(q)} : Maybe<Laws.WDL>},
     four_ok: @+pair:A.Pairing -> @+q:C.Position -> A.Playable(A.material(pair), q) ->
-      {FT.probe(25n, pair, four(pair), q) == Some{F.value(q)} : Maybe<Laws.WDL>},
+      {FT.probe(width, pair, four(pair), q) == Some{F.value(q)} : Maybe<Laws.WDL>},
     pawn_ok: @+pair:A.PawnEnding -> @+q:C.Position -> A.Playable(A.pawn_material(pair), q) ->
       {PT.probe(pair, pawn(pair), q) == Some{PV.value(q)} : Maybe<Laws.WDL>}) ->
-    {Laws.probe(build(make, four, pawn, family), p) == Some{Laws.value(p)} : Maybe<Laws.WDL>}:
+    {probe_material(build(width, make, four, pawn, family), p) == Some{Laws.value(p)} : Maybe<Laws.WDL>}:
   match family:
     case A.Kings{}: kings_correct(p, root)
     case A.Three{+x}: three_correct(make, x, p, root, three_ok)
-    case A.Four{+pair}: four_correct(four, pair, p, root, four_ok)
+    case A.Four{+pair}: four_correct(width, four, pair, p, root, four_ok)
     case A.Pawns{+pair}: pawn_ok(pair, p, root)
 
-def generated_correct(+family: A.Family, +p: C.Position, root: A.Playable(A.domain(family), p)) ->
-    {Laws.probe(generate(family), p) == Some{Laws.value(p)} : Maybe<Laws.WDL>}:
-  table_correct(Layers.generate(20n, 100n, 0n), FT.generate(25n, 20n), PT.generate(19n, 25n, 20n), family, p, root, QT.correct, FT.correct(25n, 20n), PT.correct(19n, 25n, 20n))
+def generated_correct(+kind: Laws.TableKind, +family: A.Family, +p: C.Position, root: A.Playable(A.domain(family), p)) ->
+    {probe_material(generate(kind, family), p) == Some{Laws.value(p)} : Maybe<Laws.WDL>}:
+  +three = Castle.width(kind, 20n)
+  +four = Castle.width(kind, 25n)
+  +pawn = Castle.width(kind, 19n)
+  table_correct(four, Layers.generate(three, 100n, 0n), FT.generate(four, three), PT.generate(kind, pawn, four, three),
+    family, p, root, QT.correct(three), FT.correct(four, three), PT.correct(kind, pawn, four, three))
 
-def checked_material(+material: M.Class, +p: C.Position, +supported: {Family.small_size(M.piece_count(material)) == True{} : Bool},
+def checked_material(+kind: Laws.TableKind, +material: M.Class, +p: C.Position, +supported: {Family.small_size(M.piece_count(material)) == True{} : Bool},
     playable: A.Playable(M.canonical(material), p)) ->
-    {Laws.probe(Laws.generate(material), p) == Some{Laws.value(p)} : Maybe<Laws.WDL>}:
+    {probe_material(generate_class(kind, material, Family.small_size(M.piece_count(material))), p) == Some{Laws.value(p)} : Maybe<Laws.WDL>}:
   %Equal.sym(Bool, Family.small_size(M.piece_count(material)), True{}, supported) :
-    {Laws.probe(generate_class(material, _), p) == Some{Laws.value(p)} : Maybe<Laws.WDL>}
-  generated_correct(Family.family(material), p, playable_family(material, p, supported, playable))
+    {probe_material(generate_class(kind, material, _), p) == Some{Laws.value(p)} : Maybe<Laws.WDL>}
+  generated_correct(kind, Family.family(material), p, playable_family(material, p, supported, playable))
 
 def grouped_correct(make: @+c:M.Class -> PC.Book, +m: M.Class, +p: C.Position, playable: A.Playable(M.canonical(m), p),
     verified: @+c:M.Class -> @+q:C.Position -> A.Playable(c, q) ->
       {Grouped.probe(c, make(c), q) == Some{PV.value(q)} : Maybe<Laws.WDL>}) ->
-    {Laws.probe(generate_grouped(make, m, True{}), p) == Some{Laws.value(p)} : Maybe<Laws.WDL>}:
+    {probe_material(generate_grouped(make, m, True{}), p) == Some{Laws.value(p)} : Maybe<Laws.WDL>}:
   verified(M.canonical(m), p, playable)
 
-def supported_table(+m: M.Class, +p: C.Position, +small: Bool, size: {Family.small_size(M.piece_count(m)) == small : Bool},
+def supported_table(+kind: Laws.TableKind, +m: M.Class, +p: C.Position, +small: Bool, size: {Family.small_size(M.piece_count(m)) == small : Bool},
     covered: {M.supported(m) == True{} : Bool}, playable: A.Playable(M.canonical(m), p)) ->
-    {Laws.probe(Laws.generate(m), p) == Some{Laws.value(p)} : Maybe<Laws.WDL>}:
+    {probe_material(generate_class(kind, m, Family.small_size(M.piece_count(m))), p) == Some{Laws.value(p)} : Maybe<Laws.WDL>}:
   match small:
-    case True{}: checked_material(m, p, size, playable)
+    case True{}: checked_material(kind, m, p, size, playable)
     case False{}:
       %Equal.sym(Bool, Family.small_size(M.piece_count(m)), False{}, size) :
-        {Laws.probe(generate_class(m, _), p) == Some{Laws.value(p)} : Maybe<Laws.WDL>}
+        {probe_material(generate_class(kind, m, _), p) == Some{Laws.value(p)} : Maybe<Laws.WDL>}
       %Equal.sym(Bool, M.supported(m), True{}, covered) :
-        {Laws.probe(generate_grouped(Grouped.full, m, _), p) == Some{Laws.value(p)} : Maybe<Laws.WDL>}
-      grouped_correct(Grouped.full, m, p, playable, Grouped.full_correct)
+        {probe_material(generate_grouped(Grouped.full(kind), m, _), p) == Some{Laws.value(p)} : Maybe<Laws.WDL>}
+      grouped_correct(Grouped.full(kind), m, p, playable, Grouped.full_correct(kind))
 
-def Laws.tablebase_correct(p, domain):
+def probe_kind_correct(+matches: Bool, +table: Tablebase, +p: C.Position,
+    correct: {probe_material(table, p) == Some{Laws.value(p)} : Maybe<Laws.WDL>}) ->
+    {probe_kind(matches, table, p) == Bool.pick(Maybe<Laws.WDL>, matches, Some{Laws.value(p)}, None{}) : Maybe<Laws.WDL>}:
+  match matches:
+    case True{}: correct
+    case False{}: {==}
+
+def Laws.tablebase_correct(p, kind, domain):
   (covered, admitted) = domain
   +m = Laws.material_of(p)
-  supported_table(m, p, Family.small_size(M.piece_count(m)), {==}, covered, board_playable(p, admitted))
+  +small = Family.small_size(M.piece_count(m))
+  probe_kind_correct(Laws.same_kind(kind, Laws.castling_kind(p)), generate_class(kind, m, small), p,
+    supported_table(kind, m, p, small, {==}, covered, board_playable(p, admitted)))

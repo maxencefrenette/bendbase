@@ -39,7 +39,7 @@ def pick(first: Bool, a: T.Table, b: T.Table) -> T.Table:
 def select(cache: Cache, k: U32) -> T.Table:
   match cache:
     case Single{t}: t
-    case Double{x, a, b}: pick(U32.is_eq(U32.shrn(x, 20n), U32.shrn(k, 20n)), a, b)
+    case Double{x, a, b}: pick(U32.is_eq(I.piece_code(x), I.piece_code(k)), a, b)
 
 def score(c: Cache, +p: C.Position) -> L.WDL:
   +q = G.clocked(p, 0n)
@@ -70,7 +70,7 @@ def selected(+c: Cache, +k: U32, good: Good(c)) -> T.Valid(100n, 0n, select(c, k
     case Single{t}: good
     case Double{+x, +a, +b}:
       (l, r) = good
-      picked(U32.is_eq(U32.shrn(x, 20n), U32.shrn(k, 20n)), a, b, l, r)
+      picked(U32.is_eq(I.piece_code(x), I.piece_code(k)), a, b, l, r)
 
 def correct(+c: Cache, +p: C.Position, good: Good(c)) -> {score(c, p) == V.value(G.clocked(p, 0n)) : L.WDL}:
   +q = G.clocked(p, 0n)

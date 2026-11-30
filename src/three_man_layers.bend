@@ -90,11 +90,16 @@ def describe(+k: U32, +p: C.Position, +xs: E.Rows) -> Node:
   +empty = L.no_moves(xs)
   Position{k, M.active(p) && Bool.not(empty), L.in_check(p) && empty, D.edges(xs)}
 
+def possible_rights(k: U32, rights: U32) -> Bool:
+  match rights:
+    case 0: True{}
+    case +r: U32.is_eq(r, I.rook_right(k))
+
 def distinct(+k: U32) -> Bool:
   +white = U32.and(k, 63)
   +black = U32.and(U32.shrn(k, 6n), 63)
   +extra = U32.and(U32.shrn(k, 12n), 63)
-  U32.is_ne(white, black) && U32.is_ne(white, extra) && U32.is_ne(black, extra)
+  U32.is_ne(white, black) && U32.is_ne(white, extra) && U32.is_ne(black, extra) && possible_rights(k, I.rights(k))
 
 def vertex(+k: U32, used: Bool) -> Graph:
   match used:
@@ -103,12 +108,25 @@ def vertex(+k: U32, used: Bool) -> Graph:
       +p = I.position(k, 0n)
       Vertex{describe(k, p, Fast.moves(p, 64n))}
 
-def graph(depth: Nat, +bit: U32, +prefix: U32) -> Graph:
-  match depth:
-    case 0n: vertex(prefix, distinct(prefix))
-    case 1n++n:
-      left right = graph(n, U32.shl(bit), prefix) graph(n, U32.shl(bit), U32.or(prefix, bit))
-      Partition{left, right}
+# Once all twenty placement bits are set, an ordinary leaf suffices if
+# neither player can retain a right. The stored full key guards every read.
+def ordinary_leaf(depth: Nat, bit: U32, prefix: U32) -> Bool:
+  match depth bit:
+    case 1n+_ 1048576: U32.is_eq(I.rook_right(prefix), 0)
+    case _ _: False{}
+
+def graph_from(depth: Nat, +bit: U32, +prefix: U32, done: Bool) -> Graph:
+  match depth done:
+    case 0n _: vertex(prefix, distinct(prefix))
+    case 1n+_ True{}: vertex(prefix, distinct(prefix))
+    case 1n++n False{}:
+      +next = U32.shl(bit)
+      +right = U32.or(prefix, bit)
+      a b = graph_from(n, next, prefix, ordinary_leaf(n, next, prefix)) graph_from(n, next, right, ordinary_leaf(n, next, right))
+      Partition{a, b}
+
+def graph(+depth: Nat, +bit: U32, +prefix: U32) -> Graph:
+  graph_from(depth, bit, prefix, ordinary_leaf(depth, bit, prefix))
 
 def select_score(live: Bool, below: Bool, mate: Bool, next: Unit -> L.WDL) -> L.WDL:
   match live:
@@ -296,18 +314,22 @@ def used_correct(+k: U32, +used: Bool, +f: Nat, +h: Nat, +prev: Table, valid: Va
     case False{}: Unit{}
     case True{}: vertex_correct(k, f, h, prev, valid)
 
-def sweep_correct(+depth: Nat, +bit: U32, +prefix: U32, +f: Nat, +h: Nat, +prev: Table, +valid: Valid(f, 1n+h, prev)) ->
-    Valid(1n+f, h, sweep(f, h, prev, graph(depth, bit, prefix))):
-  match depth:
-    case 0n: used_correct(prefix, distinct(prefix), f, h, prev, valid)
-    case 1n++n: (sweep_correct(n, U32.shl(bit), prefix, f, h, prev, valid),
-                 sweep_correct(n, U32.shl(bit), U32.or(prefix, bit), f, h, prev, valid))
+def sweep_from(+depth: Nat, +bit: U32, +prefix: U32, +done: Bool, +f: Nat, +h: Nat, +prev: Table, +valid: Valid(f, 1n+h, prev)) ->
+    Valid(1n+f, h, sweep(f, h, prev, graph_from(depth, bit, prefix, done))):
+  match depth done:
+    case 0n _: used_correct(prefix, distinct(prefix), f, h, prev, valid)
+    case 1n+_ True{}: used_correct(prefix, distinct(prefix), f, h, prev, valid)
+    case 1n++n False{}:
+      +next = U32.shl(bit)
+      +right = U32.or(prefix, bit)
+      (sweep_from(n, next, prefix, ordinary_leaf(n, next, prefix), f, h, prev, valid),
+       sweep_from(n, next, right, ordinary_leaf(n, next, right), f, h, prev, valid))
 
 def iterated(+depth: Nat, +bit: U32, +prefix: U32, +plies: Nat, +h: Nat) ->
     Valid(plies, h, layers(plies, h, graph(depth, bit, prefix))):
   match plies:
     case 0n: Unit{}
-    case 1n++f: sweep_correct(depth, bit, prefix, f, h, layers(f, 1n+h, graph(depth, bit, prefix)), iterated(depth, bit, prefix, f, 1n+h))
+    case 1n++f: sweep_from(depth, bit, prefix, ordinary_leaf(depth, bit, prefix), f, h, layers(f, 1n+h, graph(depth, bit, prefix)), iterated(depth, bit, prefix, f, 1n+h))
 
 def generated(+width: Nat, +plies: Nat, +h: Nat, +prefix: U32) -> Valid(plies, h, generate(width, plies, h, prefix)):
   iterated(width, 1, prefix, plies, h)

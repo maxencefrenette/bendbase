@@ -56,7 +56,7 @@ def layers(n: Nat, +h: Nat, +g: Graph.Graph) -> T.Table:
 def large(+s: I.Layout, +k: Addr.Key, +ep: U32, +h: Nat, yes: {I.enabled(s, k) == True{} : Bool}) ->
     {PV.legacy(W.pieces(I.position(s, k, ep, h))) == False{} : Bool}:
   +small = PV.legacy(W.pieces(I.position(s, k, 64, 0n)))
-  Graph.not_true(small, K.and_right(I.distinct(s, k), Bool.not(small), yes))
+  Graph.not_true(small, K.and_right(I.valid_board(s, k, I.position(s, k, 64, 0n)), Bool.not(small), yes))
 
 def expanded(+p: C.Position, +big: {PV.legacy(W.pieces(p)) == False{} : Bool}, +under: {Nat.is_lt(C.clock(p), 100n) == True{} : Bool}) ->
     {PV.value(p) == V.select(Bool.not(L.no_moves(V.moves(p))), p, u => D.best(V.moves(p), L.Loss{})) : L.WDL}:

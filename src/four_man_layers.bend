@@ -3,6 +3,7 @@ import ./table_address.bend as Addr
 import ../laws/laws.bend as L
 import ../laws/move_rules.bend as C
 import ./four_man_graph.bend as D
+import ./castling.bend as Castle
 import ./four_man_index.bend as I
 import ./four_man_material.bend as M
 import ./four_man_value.bend as F
@@ -76,7 +77,7 @@ def large(+layout: D.Layout, +k: Addr.Key, yes: {D.enabled(layout, k) == True{} 
     case D.Layout{+pair, +owner, width}:
       +index = Addr.low(k)
       +s = W.single(W.pieces(I.position(pair, owner, index, 0n)))
-      not_true(s, K.and_right(I.used(pair, index), Bool.not(s), yes))
+      not_true(s, K.and_right(I.used(pair, index) && Castle.consistent(I.position(pair, owner, index, 0n)), Bool.not(s), yes))
 
 def clock_material(+p: C.Position, +h: Nat) -> {W.pieces(G.clocked(p, h)) == W.pieces(p) : Nat}:
   match p:

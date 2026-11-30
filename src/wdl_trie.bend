@@ -35,7 +35,7 @@ def choose(high: Bool, a: Unit -> L.WDL, b: Unit -> L.WDL) -> L.WDL:
     case False{}: a(Unit{})
     case True{}: b(Unit{})
 
-# Traverse both words least-significant bit first.
+# Traverse the address least-significant bit first.
 def read(t: Table, +k: Addr.Key) -> L.WDL:
   match t:
     case Uniform{v}: v
