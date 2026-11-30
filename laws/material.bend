@@ -35,6 +35,16 @@ type Supported is Data:
   KBvKB{}
   KBvKN{}
   KNvKN{}
+  KQPvK{}
+  KRPvK{}
+  KBPvK{}
+  KNPvK{}
+  KPPvK{}
+  KQvKP{}
+  KRvKP{}
+  KBvKP{}
+  KNvKP{}
+  KPvKP{}
 
 def class_for(material: Supported) -> Class:
   match material:
@@ -64,6 +74,16 @@ def class_for(material: Supported) -> Class:
     case KBvKB{}: Versus{Army{0n, 0n, 1n, 0n, 0n}, Army{0n, 0n, 1n, 0n, 0n}}
     case KBvKN{}: Versus{Army{0n, 0n, 1n, 0n, 0n}, Army{0n, 0n, 0n, 1n, 0n}}
     case KNvKN{}: Versus{Army{0n, 0n, 0n, 1n, 0n}, Army{0n, 0n, 0n, 1n, 0n}}
+    case KQPvK{}: Versus{Army{1n, 0n, 0n, 0n, 1n}, Army{0n, 0n, 0n, 0n, 0n}}
+    case KRPvK{}: Versus{Army{0n, 1n, 0n, 0n, 1n}, Army{0n, 0n, 0n, 0n, 0n}}
+    case KBPvK{}: Versus{Army{0n, 0n, 1n, 0n, 1n}, Army{0n, 0n, 0n, 0n, 0n}}
+    case KNPvK{}: Versus{Army{0n, 0n, 0n, 1n, 1n}, Army{0n, 0n, 0n, 0n, 0n}}
+    case KPPvK{}: Versus{Army{0n, 0n, 0n, 0n, 2n}, Army{0n, 0n, 0n, 0n, 0n}}
+    case KQvKP{}: Versus{Army{1n, 0n, 0n, 0n, 0n}, Army{0n, 0n, 0n, 0n, 1n}}
+    case KRvKP{}: Versus{Army{0n, 1n, 0n, 0n, 0n}, Army{0n, 0n, 0n, 0n, 1n}}
+    case KBvKP{}: Versus{Army{0n, 0n, 1n, 0n, 0n}, Army{0n, 0n, 0n, 0n, 1n}}
+    case KNvKP{}: Versus{Army{0n, 0n, 0n, 1n, 0n}, Army{0n, 0n, 0n, 0n, 1n}}
+    case KPvKP{}: Versus{Army{0n, 0n, 0n, 0n, 1n}, Army{0n, 0n, 0n, 0n, 1n}}
 
 def extras(s: Side) -> Nat:
   match s:

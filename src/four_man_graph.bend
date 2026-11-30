@@ -121,20 +121,20 @@ def improve_exact(+prev: T.Table, +k: U32, +acc: L.WDL) -> {improve(prev, k, acc
     case L.Draw{}: {==}
     case L.Loss{}: {==}
 
-def evaluate(+f: Nat, +h: Nat, +prev: T.Table, rows: Edges, acc: L.WDL) -> L.WDL:
+def evaluate_with(~fallback: @+f:Nat -> @+p:C.Position -> L.WDL, +f: Nat, +h: Nat, +prev: T.Table, rows: Edges, acc: L.WDL) -> L.WDL:
   match rows:
     case End{}: acc
-    case Indexed{k, tail}: evaluate(f, h, prev, tail, improve(prev, k, acc))
-    case TwoKeys{a, b, tail}: evaluate(f, h, prev, tail, improve(prev, b, improve(prev, a, acc)))
-    case ThreeKeys{a, b, c, tail}: evaluate(f, h, prev, tail, improve(prev, c, improve(prev, b, improve(prev, a, acc))))
+    case Indexed{k, tail}: evaluate_with(~fallback, f, h, prev, tail, improve(prev, k, acc))
+    case TwoKeys{a, b, tail}: evaluate_with(~fallback, f, h, prev, tail, improve(prev, b, improve(prev, a, acc)))
+    case ThreeKeys{a, b, c, tail}: evaluate_with(~fallback, f, h, prev, tail, improve(prev, c, improve(prev, b, improve(prev, a, acc))))
     case FourKeys{a, b, c, d, tail}:
       v = improve(prev, b, improve(prev, a, acc))
-      evaluate(f, h, prev, tail, improve(prev, d, improve(prev, c, v)))
-    case Fixed{v, tail}: evaluate(f, h, prev, tail, L.better(acc, L.flip(v)))
-    case Other{q, zero, tail}: evaluate(f, h, prev, tail, L.better(acc, L.flip(F.layer(f, G.clocked(q, C.next_clock(h, zero))))))
+      evaluate_with(~fallback, f, h, prev, tail, improve(prev, d, improve(prev, c, v)))
+    case Fixed{v, tail}: evaluate_with(~fallback, f, h, prev, tail, L.better(acc, L.flip(v)))
+    case Other{q, zero, tail}: evaluate_with(~fallback, f, h, prev, tail, L.better(acc, L.flip(fallback(f, G.clocked(q, C.next_clock(h, zero))))))
 
-def prepended(+f: Nat, +h: Nat, +prev: T.Table, +k: U32, +tail: Edges, +acc: L.WDL) ->
-    {evaluate(f, h, prev, prepend(k, tail), acc) == evaluate(f, h, prev, tail, improve(prev, k, acc)) : L.WDL}:
+def prepended_with(~fallback: @+f:Nat -> @+p:C.Position -> L.WDL, +f: Nat, +h: Nat, +prev: T.Table, +k: U32, +tail: Edges, +acc: L.WDL) ->
+    {evaluate_with(~fallback, f, h, prev, prepend(k, tail), acc) == evaluate_with(~fallback, f, h, prev, tail, improve(prev, k, acc)) : L.WDL}:
   match tail:
     case End{}: {==}
     case Indexed{_, _}: {==}
@@ -143,6 +143,13 @@ def prepended(+f: Nat, +h: Nat, +prev: T.Table, +k: U32, +tail: Edges, +acc: L.W
     case FourKeys{_, _, _, _, _}: {==}
     case Fixed{_, _}: {==}
     case Other{_, _, _}: {==}
+
+def evaluate(+f: Nat, +h: Nat, +prev: T.Table, rows: Edges, acc: L.WDL) -> L.WDL:
+  evaluate_with(~F.layer, f, h, prev, rows, acc)
+
+def prepended(+f: Nat, +h: Nat, +prev: T.Table, +k: U32, +tail: Edges, +acc: L.WDL) ->
+    {evaluate(f, h, prev, prepend(k, tail), acc) == evaluate(f, h, prev, tail, improve(prev, k, acc)) : L.WDL}:
+  prepended_with(~F.layer, f, h, prev, k, tail, acc)
 
 def active_slot(+layout: Layout, +k: U32, +f: Nat, +h: Nat, yes: {enabled(layout, k) == True{} : Bool}) ->
     {slot(layout, f, h, k) == F.layer(f, position(layout, k, h)) : L.WDL}:

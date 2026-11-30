@@ -193,19 +193,15 @@ def king_weight(+board: C.Board, +w: Bool, +rights: U32, +ep: U32, +h: Nat, +a: 
       %Equal.sym(U32, z, 0, Move.eq_u32(z, 0, zero)) : Step(h, W.board(board), C.result(board, w, rights, h, a, b, _, C.King{}))
       (W.trans(charge(hit, W.board(after)), charge(hit, W.board(base)), W.board(board), charge_le(hit, W.board(after), W.board(base), bound), moved), {==}))
 
-def chess_step(+board: C.Board, +w: Bool, +rights: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +z: U32, +color: Bool, +k: C.KindOfMan,
-               +source: {C.at(board, a) == C.Man{color, k} : C.Cell}, room: W.Le(W.board(board), 2n),
+def nonpawn_step(+board: C.Board, +w: Bool, +rights: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +z: U32, +color: Bool, +k: C.KindOfMan,
+               +source: {C.at(board, a) == C.Man{color, k} : C.Cell}, no: {C.is_pawn(k) == False{} : Bool},
                +target: {C.target_ok(w, C.at(board, b)) == True{} : Bool},
                geom: {C.geometry(board, rights, w, ep, a, b, z, k) == True{} : Bool},
                keep: {C.at(C.put(board, a, C.Vacant{}), b) == C.at(board, b) : C.Cell}) ->
     Step(h, W.board(board), C.result(board, w, rights, h, a, b, z, k)):
   match k:
     case C.King{}: king_weight(board, w, rights, ep, h, a, b, z, color, source, target, geom, keep)
-    case C.Pawn{}:
-      +src = C.at(board, a)
-      cost = Equal.cong(C.Cell, Nat, W.weight, src, C.Man{color, C.Pawn{}}, source)
-      impossible = W.lower(W.weight(src), 3n, 2n, cost, W.trans(W.weight(src), W.board(board), 2n, W.lost(board, U32.to_nat(a)), room))
-      Empty.absurd(Step(h, W.board(board), C.result(board, w, rights, h, a, b, z, C.Pawn{})), impossible)
+    case C.Pawn{}: Empty.absurd(Step(h, W.board(board), C.result(board, w, rights, h, a, b, z, C.Pawn{})), Move.absurd_bool(Equal.sym(Bool, True{}, False{}, no)))
     case C.Queen{}:
       normal_step(board, w, rights, h, a, b, z, C.Queen{}, {==}, {==},
         K.and_left(U32.is_eq(z, 0), C.attacks_from(board, w, C.Queen{}, a, b), geom), target,
@@ -222,6 +218,27 @@ def chess_step(+board: C.Board, +w: Bool, +rights: U32, +ep: U32, +h: Nat, +a: U
       normal_step(board, w, rights, h, a, b, z, C.Knight{}, {==}, {==},
         K.and_left(U32.is_eq(z, 0), C.attacks_from(board, w, C.Knight{}, a, b), geom), target,
         Equal.cong(C.Cell, Nat, W.weight, C.at(board, a), C.Man{color, C.Knight{}}, source), keep)
+
+def excludes_pawn(+k: C.KindOfMan, +c: C.Cell, +color: Bool, found: {c == C.Man{color, k} : C.Cell}, room: W.Le(W.weight(c), 2n)) -> {C.is_pawn(k) == False{} : Bool}:
+  match k:
+    case C.Pawn{}:
+      bad = W.lower(W.weight(c), 3n, 2n, Equal.cong(C.Cell, Nat, W.weight, c, C.Man{color, C.Pawn{}}, found), room)
+      Empty.absurd({True{} == False{} : Bool}, bad)
+    case C.King{}: {==}
+    case C.Queen{}: {==}
+    case C.Rook{}: {==}
+    case C.Bishop{}: {==}
+    case C.Knight{}: {==}
+
+def chess_step(+board: C.Board, +w: Bool, +rights: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +z: U32, +color: Bool, +k: C.KindOfMan,
+               +source: {C.at(board, a) == C.Man{color, k} : C.Cell}, room: W.Le(W.board(board), 2n),
+               +target: {C.target_ok(w, C.at(board, b)) == True{} : Bool},
+               geom: {C.geometry(board, rights, w, ep, a, b, z, k) == True{} : Bool},
+               keep: {C.at(C.put(board, a, C.Vacant{}), b) == C.at(board, b) : C.Cell}) ->
+    Step(h, W.board(board), C.result(board, w, rights, h, a, b, z, k)):
+  +src = C.at(board, a)
+  no = excludes_pawn(k, src, color, source, W.trans(W.weight(src), W.board(board), 2n, W.lost(board, U32.to_nat(a)), room))
+  nonpawn_step(board, w, rights, ep, h, a, b, z, color, k, source, no, target, geom, keep)
 
 def All(+h: Nat, +limit: Nat, xs: E.Rows) -> Data:
   match xs:

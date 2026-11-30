@@ -1,0 +1,304 @@
+import Base
+import ../laws/laws.bend as L
+import ../laws/move_rules.bend as C
+import ./pawn_index.bend as I
+import ./pawn_value.bend as V
+import ./four_man_graph.bend as D
+import ./four_man_value.bend as F
+import ./four_man_material.bend as A
+import ./four_man_table.bend as Four
+import ./three_man_value.bend as Three
+import ./three_man_index.bend as Index
+import ./three_man_layers.bend as Layers
+import ./three_man_graph.bend as G
+import ./material_weight.bend as W
+import ./wdl_trie.bend as T
+
+def slot(+layout: I.Layout, ep: U32, h: Nat, +k: U32) -> L.WDL:
+  D.stored(I.enabled(layout, k), u => V.value(I.position(layout, k, ep, h)))
+
+def Valid(width: Nat, +layout: I.Layout, +ep: U32, +h: Nat, t: T.Table) -> Data:
+  T.Good(slot(layout, ep, h), width, 1, 0, t)
+
+def active(+layout: I.Layout, +ep: U32, +h: Nat, +k: U32, yes: {I.enabled(layout, k) == True{} : Bool}) ->
+    {slot(layout, ep, h, k) == V.value(I.position(layout, k, ep, h)) : L.WDL}:
+  %Equal.sym(Bool, I.enabled(layout, k), True{}, yes) : {D.stored(_, u => V.value(I.position(layout, k, ep, h))) == V.value(I.position(layout, k, ep, h)) : L.WDL}
+  {==}
+
+def hit(+w: Nat, +s: I.Layout, +ep: U32, +t: T.Table, +p: C.Position, +k: U32, on: Bool,
+        same: Maybe<&2, {p == I.position(s, T.address(w, 1, 0, k), ep, 0n) : C.Position}>) -> L.WDL:
+  match on same:
+    case True{} Some{_}: T.read(t, k)
+    case _ _: V.value(p)
+
+def hit_correct(+w: Nat, +s: I.Layout, +ep: U32, +t: T.Table, +p: C.Position, +k: U32, +on: Bool,
+    +same: Maybe<&2, {p == I.position(s, T.address(w, 1, 0, k), ep, 0n) : C.Position}>,
+    yes: {I.enabled(s, T.address(w, 1, 0, k)) == on : Bool}, valid: Valid(w, s, ep, 0n, t)) ->
+    {hit(w, s, ep, t, p, k, on, same) == V.value(p) : L.WDL}:
+  match on same:
+    case True{} Some{eq}:
+      +a = T.address(w, 1, 0, k)
+      %Equal.sym(C.Position, p, I.position(s, a, ep, 0n), eq) : {T.read(t, k) == V.value(_) : L.WDL}
+      Equal.trans(L.WDL, T.read(t, k), slot(s, ep, 0n, a), V.value(I.position(s, a, ep, 0n)),
+        T.correct(slot(s, ep, 0n), w, 1, 0, t, k, valid), active(s, ep, 0n, a, yes))
+    case True{} None{}: {==}
+    case False{} _: {==}
+
+# The directory contains fixed-pawn slices and the pawnless promotion tables.
+type Entry is Data:
+  Slice{width: Nat, layout: I.Layout, ep: U32, table: T.Table}
+  Single{table: Layers.Table}
+  Pair{width: Nat, pair: A.Pairing, tables: Four.Tables}
+
+def ValidEntry(e: Entry) -> Data:
+  match e:
+    case Slice{w, s, ep, t}: Valid(w, s, ep, 0n, t)
+    case Single{t}: Layers.Valid(100n, 0n, t)
+    case Pair{w, a, t}: Four.Good(w, a, t)
+
+def single(+p: C.Position, t: Layers.Table, weight: Nat) -> L.WDL:
+  match weight:
+    case 1n+0n: Layers.cached(100n, 0n, t, p)
+    case _: V.value(p)
+
+def pair_score(+w: Nat, +a: A.Pairing, t: Four.Tables, +p: C.Position, small: Bool) -> L.WDL:
+  match small:
+    case True{}: Four.score(w, a, t, C.clock(p), p)
+    case False{}: V.value(p)
+
+def read(entry: Entry, +p: C.Position) -> L.WDL:
+  match entry:
+    case Slice{+w, +s, +ep, t}:
+      +k = I.mobile(p)
+      +a = T.address(w, 1, 0, k)
+      hit(w, s, ep, t, p, k, I.enabled(s, a), Index.same(p, I.position(s, a, ep, 0n)))
+    case Single{t}: single(p, t, W.pieces(p))
+    case Pair{+w, +a, t}: pair_score(w, a, t, p, V.legacy(W.pieces(p)))
+
+def one(+n: Nat, eq: {n == 1n : Nat}) -> W.Le(n, 1n):
+  W.lower(1n, n, 1n, Equal.sym(Nat, n, 1n, eq), Unit{})
+
+def single_correct(+p: C.Position, +t: Layers.Table, +weight: Nat, eq: {W.pieces(p) == weight : Nat}, zero: {C.clock(p) == 0n : Nat}, good: Layers.Valid(100n, 0n, t)) ->
+    {single(p, t, weight) == V.value(p) : L.WDL}:
+  match weight:
+    case 0n: {==}
+    case 1n+0n:
+      +room = one(W.pieces(p), eq)
+      %Equal.sym(L.WDL, V.value(p), F.value(p), V.old_score(p, V.old(W.pieces(p), W.weaken(W.pieces(p), 1n, room)))) : {Layers.cached(100n, 0n, t, p) == _ : L.WDL}
+      %Equal.sym(L.WDL, F.value(p), Three.value(p), F.reduced(Nat.sub(100n, C.clock(p)), p, room)) : {Layers.cached(100n, 0n, t, p) == _ : L.WDL}
+      %Equal.sym(Nat, C.clock(p), 0n, zero) : {Layers.cached(100n, 0n, t, p) == Three.at_depth(Nat.sub(100n, _), p) : L.WDL}
+      Layers.correct(100n, 0n, t, p, good)
+    case 2n+_: {==}
+
+def pair_correct(+w: Nat, +a: A.Pairing, +t: Four.Tables, +p: C.Position, +small: Bool,
+                 eq: {V.legacy(W.pieces(p)) == small : Bool}, good: Four.Good(w, a, t)) ->
+    {pair_score(w, a, t, p, small) == V.value(p) : L.WDL}:
+  match small:
+    case False{}: {==}
+    case True{}:
+      %Equal.sym(L.WDL, V.value(p), F.value(p), V.old_score(p, eq)) : {Four.score(w, a, t, C.clock(p), p) == _ : L.WDL}
+      Four.score_correct(w, a, t, C.clock(p), p, {==}, good)
+
+def read_correct(+entry: Entry, +p: C.Position, zero: {C.clock(p) == 0n : Nat}, good: ValidEntry(entry)) -> {read(entry, p) == V.value(p) : L.WDL}:
+  match entry:
+    case Slice{+w, +s, +ep, +t}:
+      +k = I.mobile(p)
+      +a = T.address(w, 1, 0, k)
+      hit_correct(w, s, ep, t, p, k, I.enabled(s, a), Index.same(p, I.position(s, a, ep, 0n)), {==}, good)
+    case Single{+t}: single_correct(p, t, W.pieces(p), {==}, zero, good)
+    case Pair{+w, +a, +t}: pair_correct(w, a, t, p, V.legacy(W.pieces(p)), {==}, good)
+
+type Book is Data:
+  Empty{}
+  Leaf{entry: Entry}
+  Branch{lo: Book, hi: Book}
+
+def Good(book: Book) -> Data:
+  match book:
+    case Empty{}: Unit
+    case Leaf{e}: ValidEntry(e)
+    case Branch{l, r}: Sigma<&2, &2, Good(l), _ => Good(r)>
+
+def branch(high: Bool, b: Book) -> Book:
+  match high b:
+    case False{} Branch{l, _}: l
+    case True{} Branch{_, r}: r
+    case _ _: Empty{}
+
+def branch_good(+high: Bool, +b: Book, good: Good(b)) -> Good(branch(high, b)):
+  match high b:
+    case False{} Branch{l, r}:
+      (x, _) = good
+      x
+    case True{} Branch{l, r}:
+      (_, y) = good
+      y
+    case _ Empty{}: Unit{}
+    case _ Leaf{_}: Unit{}
+
+def link(high: Bool, changed: Book, other: Book) -> Book:
+  match high:
+    case False{}: Branch{changed, other}
+    case True{}: Branch{other, changed}
+
+def linked(+high: Bool, +changed: Book, +other: Book, a: Good(changed), b: Good(other)) -> Good(link(high, changed, other)):
+  match high:
+    case False{}: (a, b)
+    case True{}: (b, a)
+
+def insert(n: Nat, +k: U32, e: Entry, +b: Book) -> Book:
+  match n:
+    case 0n: Leaf{e}
+    case 1n+d:
+      +high = Index.bit(k, 1)
+      link(high, insert(d, U32.shr(k), e, branch(high, b)), branch(Bool.not(high), b))
+
+def inserted(+n: Nat, +k: U32, +e: Entry, +b: Book, valid: ValidEntry(e), +good: Good(b)) -> Good(insert(n, k, e, b)):
+  match n:
+    case 0n: valid
+    case 1n++d:
+      +high = Index.bit(k, 1)
+      linked(high, insert(d, U32.shr(k), e, branch(high, b)), branch(Bool.not(high), b),
+        inserted(d, U32.shr(k), e, branch(high, b), valid, branch_good(high, b, good)), branch_good(Bool.not(high), b, good))
+
+def find_side(high: Bool, left: Unit -> Maybe<&2, Entry>, right: Unit -> Maybe<&2, Entry>) -> Maybe<&2, Entry>:
+  match high:
+    case False{}: left(Unit{})
+    case True{}: right(Unit{})
+
+def find(b: Book, +k: U32) -> Maybe<&2, Entry>:
+  match b:
+    case Empty{}: None{}
+    case Leaf{e}: Some{e}
+    case Branch{l, r}: find_side(Index.bit(k, 1), x => find(l, U32.shr(k)), x => find(r, U32.shr(k)))
+
+def Found(m: Maybe<&2, Entry>) -> Data:
+  match m:
+    case Some{e}: ValidEntry(e)
+    case None{}: Unit
+
+def found_side(+high: Bool, left: Unit -> Maybe<&2, Entry>, right: Unit -> Maybe<&2, Entry>,
+               a: Found(left(Unit{})), b: Found(right(Unit{}))) -> Found(find_side(high, left, right)):
+  match high:
+    case False{}: a
+    case True{}: b
+
+def found(+b: Book, +k: U32, good: Good(b)) -> Found(find(b, k)):
+  match b:
+    case Empty{}: Unit{}
+    case Leaf{e}: good
+    case Branch{+l, +r}:
+      (a, c) = good
+      found_side(Index.bit(k, 1), x => find(l, U32.shr(k)), x => find(r, U32.shr(k)), found(l, U32.shr(k), a), found(r, U32.shr(k), c))
+
+# The low 16 directory bits identify the pawn layout. Drop the eight en
+# passant bits after generation and publish only the ordinary clock-zero plane.
+def leaf(m: Maybe<&2, Entry>) -> Book:
+  match m:
+    case None{}: Empty{}
+    case Some{e}: Leaf{e}
+
+def leaf_good(+m: Maybe<&2, Entry>, good: Found(m)) -> Good(leaf(m)):
+  match m:
+    case None{}: Unit{}
+    case Some{e}: good
+
+def roots(n: Nat, b: Book) -> Book:
+  match n b:
+    case 0n b: leaf(find(b, 64))
+    case 1n+_ Empty{}: Empty{}
+    case 1n+_ Leaf{e}: Leaf{e}
+    case 1n++d Branch{l, r}: Branch{roots(d, l), roots(d, r)}
+
+def roots_good(+n: Nat, +b: Book, good: Good(b)) -> Good(roots(n, b)):
+  match n b:
+    case 0n +b: leaf_good(find(b, 64), found(b, 64, good))
+    case 1n+_ Empty{}: Unit{}
+    case 1n+_ Leaf{e}: good
+    case 1n++d Branch{+l, +r}:
+      (lg, rg) = good
+      (roots_good(d, l, lg), roots_good(d, r, rg))
+
+def slice_key(s: I.Layout, ep: U32) -> U32:
+  U32.or(I.id(s), U32.shln(ep, 16n))
+
+def pair_key(a: A.Pairing) -> U32:
+  match a:
+    case A.Together{x, y}: U32.or(8388624, U32.or(U32.shln(I.piece_id(x), 2n), I.piece_id(y)))
+    case A.Apart{x, y}: U32.or(8388640, U32.or(U32.shln(I.piece_id(x), 2n), I.piece_id(y)))
+
+def single_key(x: A.Piece) -> U32:
+  U32.or(8388608, I.piece_id(x))
+
+def distribution(together: Bool, a: A.Piece, b: A.Piece) -> A.Pairing:
+  match together:
+    case True{}: A.Together{a, b}
+    case False{}: A.Apart{a, b}
+
+def oriented(swap: Bool, allied: Bool, x: A.Piece, y: A.Piece) -> A.Pairing:
+  match swap:
+    case False{}: distribution(allied, x, y)
+    case True{}: distribution(allied, y, x)
+
+def pairing(allied: Bool, +x: A.Piece, +y: A.Piece) -> A.Pairing:
+  oriented(U32.is_lt(I.piece_id(y), I.piece_id(x)), allied, x, y)
+
+def piece(k: C.KindOfMan) -> A.Piece:
+  match k:
+    case C.Queen{}: A.Queen{}
+    case C.Rook{}: A.Rook{}
+    case C.Bishop{}: A.Bishop{}
+    case _: A.Knight{}
+
+def men_key(m: I.Men, ep: U32) -> U32:
+  match m:
+    case I.One{w, s, C.Pawn{}}: slice_key(I.Solo{w, s}, ep)
+    case I.One{_, _, k}: single_key(piece(k))
+    case I.Two{w, s, C.Pawn{}, v, d, C.Pawn{}}: slice_key(I.ordered(w, s, v, d), ep)
+    case I.Two{w, s, C.Pawn{}, v, _, k}: slice_key(I.WithPiece{w, s, v, piece(k)}, ep)
+    case I.Two{w, _, k, v, d, C.Pawn{}}: slice_key(I.WithPiece{v, d, w, piece(k)}, ep)
+    case I.Two{w, _, k, v, _, j}: pair_key(pairing(Bool.not(Bool.xor(w, v)), piece(k), piece(j)))
+    case _: 16777215
+
+def key(p: C.Position) -> U32:
+  match p:
+    case C.Pos{b, _, _, ep, _}: men_key(I.men(b, 0), ep)
+
+def from_entry(m: Maybe<&2, Entry>, +p: C.Position, miss: Unit -> L.WDL) -> L.WDL:
+  match m:
+    case Some{e}: read(e, p)
+    case None{}: miss(Unit{})
+
+def entry_correct(+m: Maybe<&2, Entry>, +p: C.Position, miss: Unit -> L.WDL, zero: {C.clock(p) == 0n : Nat}, good: Found(m), exact: {miss(Unit{}) == V.value(p) : L.WDL}) ->
+    {from_entry(m, p, miss) == V.value(p) : L.WDL}:
+  match m:
+    case Some{+e}: read_correct(e, p, zero, good)
+    case None{}: exact
+
+def lookup(current: Book, lower: Book, +k: U32, +p: C.Position) -> L.WDL:
+  from_entry(find(current, k), p, u => from_entry(find(lower, k), p, v => V.value(p)))
+
+def correct(+current: Book, +lower: Book, +k: U32, +p: C.Position, +zero: {C.clock(p) == 0n : Nat}, a: Good(current), b: Good(lower)) ->
+    {lookup(current, lower, k, p) == V.value(p) : L.WDL}:
+  entry_correct(find(current, k), p, u => from_entry(find(lower, k), p, v => V.value(p)), zero, found(current, k, a),
+    entry_correct(find(lower, k), p, v => V.value(p), zero, found(lower, k, b), {==}))
+
+type Stock is Data:
+  Stock{lower: Book, current: Book}
+
+def Sound(c: Stock) -> Data:
+  match c:
+    case Stock{l, a}: Sigma<&2, &2, Good(l), _ => Good(a)>
+
+def reset(c: Stock, p: C.Position) -> L.WDL:
+  match c:
+    case Stock{l, a}:
+      +q = G.clocked(p, 0n)
+      lookup(a, l, key(q), q)
+
+def reset_correct(+c: Stock, +p: C.Position, good: Sound(c)) -> {reset(c, p) == V.value(G.clocked(p, 0n)) : L.WDL}:
+  match c:
+    case Stock{+l, +a}:
+      (lg, ag) = good
+      +q = G.clocked(p, 0n)
+      correct(a, l, key(q), q, G.time(p, 0n), ag, lg)

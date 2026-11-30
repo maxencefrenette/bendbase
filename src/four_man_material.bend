@@ -15,10 +15,32 @@ type Pairing is Data:
   Together{first: Piece, second: Piece}
   Apart{first: Piece, second: Piece}
 
+# A four-man pawn ending has one pawn and one companion, which may also be a pawn.
+type Partner is Data:
+  Officer{piece: Piece}
+  Pawn{}
+
+type PawnPair is Data:
+  Allied{partner: Partner}
+  Opposed{partner: Partner}
+
 type Family is Data:
   Kings{}
   Three{extra: X.Extra}
   Four{pair: Pairing}
+  PawnFour{pair: PawnPair}
+
+# Named selectors for the family generator, in conventional material order.
+def KQPvK() -> Family: PawnFour{Allied{Officer{Queen{}}}}
+def KRPvK() -> Family: PawnFour{Allied{Officer{Rook{}}}}
+def KBPvK() -> Family: PawnFour{Allied{Officer{Bishop{}}}}
+def KNPvK() -> Family: PawnFour{Allied{Officer{Knight{}}}}
+def KPPvK() -> Family: PawnFour{Allied{Pawn{}}}
+def KQvKP() -> Family: PawnFour{Opposed{Officer{Queen{}}}}
+def KRvKP() -> Family: PawnFour{Opposed{Officer{Rook{}}}}
+def KBvKP() -> Family: PawnFour{Opposed{Officer{Bishop{}}}}
+def KNvKP() -> Family: PawnFour{Opposed{Officer{Knight{}}}}
+def KPvKP() -> Family: PawnFour{Opposed{Pawn{}}}
 
 def kind(p: Piece) -> C.KindOfMan:
   match p:
@@ -53,6 +75,16 @@ def family(m: M.Supported) -> Family:
     case M.KBvKB{}: Four{Apart{Bishop{}, Bishop{}}}
     case M.KBvKN{}: Four{Apart{Bishop{}, Knight{}}}
     case M.KNvKN{}: Four{Apart{Knight{}, Knight{}}}
+    case M.KQPvK{}: KQPvK()
+    case M.KRPvK{}: KRPvK()
+    case M.KBPvK{}: KBPvK()
+    case M.KNPvK{}: KNPvK()
+    case M.KPPvK{}: KPPvK()
+    case M.KQvKP{}: KQvKP()
+    case M.KRvKP{}: KRvKP()
+    case M.KBvKP{}: KBvKP()
+    case M.KNvKP{}: KNvKP()
+    case M.KPvKP{}: KPvKP()
 
 def one(p: Piece) -> M.Side:
   M.add(kind(p), B.empty_army())
@@ -62,11 +94,22 @@ def material(pair: Pairing) -> M.Class:
     case Together{a, b}: M.Versus{M.add(kind(a), one(b)), B.empty_army()}
     case Apart{a, b}: M.Versus{one(a), one(b)}
 
+def companion(p: Partner) -> C.KindOfMan:
+  match p:
+    case Officer{x}: kind(x)
+    case Pawn{}: C.Pawn{}
+
+def pawn_material(pair: PawnPair) -> M.Class:
+  match pair:
+    case Allied{x}: M.Versus{M.add(companion(x), M.add(C.Pawn{}, B.empty_army())), B.empty_army()}
+    case Opposed{x}: M.Versus{M.add(companion(x), B.empty_army()), M.add(C.Pawn{}, B.empty_army())}
+
 def domain(f: Family) -> M.Class:
   match f:
     case Kings{}: B.material()
     case Three{x}: X.material(x)
     case Four{pair}: material(pair)
+    case PawnFour{pair}: pawn_material(pair)
 
 def classified(+m: M.Supported) -> {M.class_for(m) == domain(family(m)) : M.Class}:
   match m:
@@ -94,6 +137,16 @@ def classified(+m: M.Supported) -> {M.class_for(m) == domain(family(m)) : M.Clas
     case M.KBvKB{}: {==}
     case M.KBvKN{}: {==}
     case M.KNvKN{}: {==}
+    case M.KQPvK{}: {==}
+    case M.KRPvK{}: {==}
+    case M.KBPvK{}: {==}
+    case M.KNPvK{}: {==}
+    case M.KPPvK{}: {==}
+    case M.KQvKP{}: {==}
+    case M.KRvKP{}: {==}
+    case M.KBvKP{}: {==}
+    case M.KNvKP{}: {==}
+    case M.KPvKP{}: {==}
 
 def weight(+p: Piece) -> {W.kind(kind(p)) == 1n : Nat}:
   match p:

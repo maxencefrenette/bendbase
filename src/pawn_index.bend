@@ -1,0 +1,112 @@
+import Base
+import ../laws/move_rules.bend as C
+import ./four_man_material.bend as A
+import ./four_man_index.bend as Four
+import ./three_man_index.bend as I
+import ./material_weight.bend as W
+import ./pawn_value.bend as V
+
+# Quiet moves keep these pawn squares fixed. Only kings, the side to move
+# and (when present) the mobile officer enter the per-slice address.
+type Layout is Data:
+  Solo{white: Bool, pawn: U32}
+  WithPiece{white: Bool, pawn: U32, owner: Bool, piece: A.Piece}
+  WithPawn{white: Bool, pawn: U32, other_white: Bool, other: U32}
+
+def order(swap: Bool, w: Bool, a: U32, v: Bool, b: U32) -> Layout:
+  match swap:
+    case False{}: WithPawn{w, a, v, b}
+    case True{}: WithPawn{v, b, w, a}
+
+def ordered(+w: Bool, +a: U32, +v: Bool, +b: U32) -> Layout:
+  swap = (Bool.not(w) && v) || (Bool.not(Bool.xor(w, v)) && U32.is_lt(b, a))
+  order(swap, w, a, v, b)
+
+def width(layout: Layout) -> Nat:
+  match layout:
+    case WithPiece{_, _, _, _}: 19n
+    case _: 13n
+
+def piece_id(piece: A.Piece) -> U32:
+  match piece:
+    case A.Queen{}: 0
+    case A.Rook{}: 1
+    case A.Bishop{}: 2
+    case A.Knight{}: 3
+
+def pawn_id(w: Bool, s: U32) -> U32:
+  U32.or(s, C.choose(w, 64, 0))
+
+# Bits 0..6 identify the first pawn, 7..13 the second man, 14..15 the layout.
+def id(layout: Layout) -> U32:
+  match layout:
+    case Solo{w, s}: pawn_id(w, s)
+    case WithPiece{w, s, owner, piece}: U32.or(16384, U32.or(pawn_id(w, s), U32.shln(pawn_id(owner, piece_id(piece)), 7n)))
+    case WithPawn{w, s, v, d}: U32.or(32768, U32.or(pawn_id(w, s), U32.shln(pawn_id(v, d), 7n)))
+
+def mobile(p: C.Position) -> U32:
+  match p:
+    case C.Pos{b, w, _, _, _}: U32.or(U32.shl(U32.and(I.squares(b, 0), 262143)), C.choose(w, 1, 0))
+
+def extras(layout: Layout, b: C.Board, k: U32) -> C.Board:
+  match layout:
+    case Solo{w, s}: C.put(b, s, C.Man{w, C.Pawn{}})
+    case WithPiece{w, s, owner, kind}: C.put(C.put(b, s, C.Man{w, C.Pawn{}}), Four.square(k, 13n), C.Man{owner, A.kind(kind)})
+    case WithPawn{w, s, v, d}: C.put(C.put(b, s, C.Man{w, C.Pawn{}}), d, C.Man{v, C.Pawn{}})
+
+def position(+layout: Layout, +k: U32, ep: U32, h: Nat) -> C.Position:
+  empty = List.replicate(C.Cell, 64n, C.Vacant{})
+  kings = C.put(C.put(empty, Four.square(k, 1n), C.Man{True{}, C.King{}}), Four.square(k, 7n), C.Man{False{}, C.King{}})
+  C.Pos{extras(layout, kings, k), I.bit(k, 1), 0, ep, h}
+
+def clear_of_kings(+s: U32, +k: U32) -> Bool:
+  U32.is_ne(s, Four.square(k, 1n)) && U32.is_ne(s, Four.square(k, 7n))
+
+def distinct(layout: Layout, +k: U32) -> Bool:
+  match layout:
+    case Solo{_, +s}: U32.is_ne(Four.square(k, 1n), Four.square(k, 7n)) && clear_of_kings(s, k)
+    case WithPiece{_, +s, _, _}:
+      +d = Four.square(k, 13n)
+      U32.is_ne(Four.square(k, 1n), Four.square(k, 7n)) && clear_of_kings(s, k) && clear_of_kings(d, k) && U32.is_ne(s, d)
+    case WithPawn{_, +s, _, +d}:
+      U32.is_ne(Four.square(k, 1n), Four.square(k, 7n)) && clear_of_kings(s, k) && clear_of_kings(d, k) && U32.is_ne(s, d)
+
+def usable(+layout: Layout, +k: U32, p: C.Position) -> Bool:
+  distinct(layout, k) && Bool.not(V.legacy(W.pieces(p)))
+
+def enabled(+layout: Layout, +k: U32) -> Bool:
+  usable(layout, k, position(layout, k, 64, 0n))
+
+def target(+white: Bool, +s: U32) -> U32:
+  C.choose(U32.is_eq(C.rank(s), C.choose(white, 3, 4)), C.choose(white, U32.sub(s, 8), U32.add(s, 8)), 64)
+
+def first_ep(layout: Layout) -> U32:
+  match layout:
+    case Solo{w, s}: target(w, s)
+    case WithPiece{w, s, _, _}: target(w, s)
+    case WithPawn{w, s, _, _}: target(w, s)
+
+def second_ep(layout: Layout) -> U32:
+  match layout:
+    case WithPawn{_, _, w, s}: target(w, s)
+    case _: 64
+
+# Scan at most two non-kings. An unrecognized board takes the exact evaluator.
+type Men is Data:
+  Empty{}
+  One{w: Bool, square: U32, kind: C.KindOfMan}
+  Two{w: Bool, square: U32, kind: C.KindOfMan, v: Bool, other: U32, second: C.KindOfMan}
+  Many{}
+
+def add(w: Bool, s: U32, k: C.KindOfMan, men: Men) -> Men:
+  match men:
+    case Empty{}: One{w, s, k}
+    case One{v, d, j}: Two{w, s, k, v, d, j}
+    case _: Many{}
+
+def men(b: C.Board, +s: U32) -> Men:
+  match b:
+    case Nil{}: Empty{}
+    case C.Vacant{} <> t: men(t, U32.inc(s))
+    case C.Man{_, C.King{}} <> t: men(t, U32.inc(s))
+    case C.Man{w, k} <> t: add(w, s, k, men(t, U32.inc(s)))

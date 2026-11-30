@@ -70,6 +70,7 @@ def same_kind(+a: C.KindOfMan, +b: C.KindOfMan) -> Maybe<&2, {a == b : C.KindOfM
     case C.King{} C.King{}: Some{{==}}
     case C.Queen{} C.Queen{}: Some{{==}}
     case C.Rook{} C.Rook{}: Some{{==}}
+    case C.Pawn{} C.Pawn{}: Some{{==}}
     case C.Bishop{} C.Bishop{}: Some{{==}}
     case C.Knight{} C.Knight{}: Some{{==}}
     case _ _: None{}

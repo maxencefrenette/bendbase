@@ -20,6 +20,9 @@ import ./four_man_table.bend as FT
 import ./four_man_value.bend as F
 import ./material_weight.bend as W
 import ./pawnless_moves.bend as P
+import ./pawn_value.bend as PV
+import ./pawn_table.bend as PT
+import ./pawn_cache.bend as PC
 
 # Removing an initial segment of the caller's move list preserves the
 # reference guarantees for all matching entries in the remaining segment.
@@ -174,18 +177,23 @@ type Tablebase is Data:
   Kings{table: Table.Table}
   ThreeMan{piece: X.Extra, table: Layers.Table}
   FourMan{pair: A.Pairing, tables: FT.Tables}
+  PawnFourMan{pair: A.PawnPair, tables: PC.Book}
 
 def Laws.Table():
   Tablebase
 
-def build(make: @+prefix:U32 -> Layers.Table, four: @+pair:A.Pairing -> FT.Tables, material: A.Family) -> Tablebase:
+def build(make: @+prefix:U32 -> Layers.Table, four: @+pair:A.Pairing -> FT.Tables, pawn: @+pair:A.PawnPair -> PC.Book, material: A.Family) -> Tablebase:
   match material:
     case A.Kings{}: Kings{Table.generate()}
     case A.Three{+piece}: ThreeMan{piece, make(I.prefix(piece))}
     case A.Four{+pair}: FourMan{pair, four(pair)}
+    case A.PawnFour{+pair}: PawnFourMan{pair, pawn(pair)}
+
+def generate(material: A.Family) -> Tablebase:
+  build(Layers.generate(20n, 100n, 0n), FT.generate(25n, 20n), PT.generate(19n, 25n, 20n), material)
 
 def Laws.generate(material):
-  build(Layers.generate(20n, 100n, 0n), FT.generate(25n, 20n), A.family(material))
+  generate(A.family(material))
 
 def as_wdl(a: Table.Answer) -> Maybe<Laws.WDL>:
   match a:
@@ -197,6 +205,7 @@ def Laws.probe(t, p):
     case Kings{table}: as_wdl(Table.probe(table, p))
     case ThreeMan{piece, table}: QT.probe(piece, table, p)
     case FourMan{pair, tables}: FT.probe(25n, pair, tables, p)
+    case PawnFourMan{pair, tables}: PT.probe(pair, tables, p)
 
 def covered(+c: M.Class, eq: {c == B.material() : M.Class}) -> {Table.covers(c) == True{} : Bool}:
   %Equal.sym(M.Class, c, B.material(), eq) : {Table.covers(_) == True{} : Bool}
@@ -234,7 +243,7 @@ def Laws.moves(p):
   V.moves(p)
 
 def Laws.value(p):
-  F.value(p)
+  PV.value(p)
 
 def cutoff_value(+c: Cmp, mate: Bool, limit: {Cmp.is_ge(c) == True{} : Bool}) ->
     {V.terminal_value(Cmp.is_lt(c), mate) == Laws.Draw{} : Laws.WDL}:
@@ -251,10 +260,16 @@ def no_budget(+limit: Nat, +h: Nat, reached: {Nat.is_ge(h, limit) == True{} : Bo
     case 1n++l 0n: Empty.absurd({Nat.sub(1n+l, 0n) == 0n : Nat}, Move.absurd_bool(reached))
     case 1n++l 1n++p: no_budget(l, p, reached)
 
+def past(+c: Cmp, limit: {Cmp.is_ge(c) == True{} : Bool}) -> {Cmp.is_lt(c) == False{} : Bool}:
+  match c:
+    case LT{}: Equal.sym(Bool, False{}, True{}, limit)
+    case EQ{}: {==}
+    case GT{}: {==}
+
 def cutoff(+p: C.Position, +limit: {Nat.is_ge(C.clock(p), 100n) == True{} : Bool}) -> {Laws.value(p) == Laws.Draw{} : Laws.WDL}:
-  Equal.trans(Laws.WDL, F.value(p), V.terminal(p), Laws.Draw{},
+  PV.cutoff(p, past(Nat.cmp(C.clock(p), 100n), limit), Equal.trans(Laws.WDL, F.value(p), V.terminal(p), Laws.Draw{},
     F.at_cutoff(p, no_budget(100n, C.clock(p), limit)),
-    cutoff_value(Nat.cmp(C.clock(p), 100n), Laws.in_check(p) && Laws.no_moves(Laws.moves(p)), limit))
+    cutoff_value(Nat.cmp(C.clock(p), 100n), Laws.in_check(p) && Laws.no_moves(Laws.moves(p)), limit)))
 
 def Laws.fifty_move_draw(p, limit):
   cutoff(p, limit)
@@ -268,7 +283,7 @@ def mate_value(+below: Bool, +mate: Bool, under: {below == True{} : Bool}, check
 def checkmate(+p: C.Position, under: {Nat.is_lt(C.clock(p), 100n) == True{} : Bool},
               +mate: {Laws.in_check(p) && Laws.no_moves(Laws.moves(p)) == True{} : Bool}) -> {Laws.value(p) == Laws.Loss{} : Laws.WDL}:
   empty = K.and_right(Laws.in_check(p), Laws.no_moves(Laws.moves(p)), mate)
-  Equal.trans(Laws.WDL, F.value(p), V.terminal(p), Laws.Loss{}, F.ended(Nat.sub(100n, C.clock(p)), p, empty),
+  Equal.trans(Laws.WDL, PV.value(p), V.terminal(p), Laws.Loss{}, PV.ended(p, empty),
     mate_value(Nat.is_lt(C.clock(p), 100n), Laws.in_check(p) && Laws.no_moves(Laws.moves(p)), under, mate))
 
 def Laws.checkmate_loss(p, under, mate):
@@ -292,8 +307,8 @@ def unchecked(+check: Bool, +empty: Bool, stale: {Bool.not(check) && empty == Tr
 
 def stalemate_value(+p: C.Position, +stale: {Bool.not(Laws.in_check(p)) && Laws.no_moves(Laws.moves(p)) == True{} : Bool}) -> {Laws.value(p) == Laws.Draw{} : Laws.WDL}:
   +empty = Laws.no_moves(Laws.moves(p))
-  ended = F.ended(Nat.sub(100n, C.clock(p)), p, K.and_right(Bool.not(Laws.in_check(p)), empty, stale))
-  Equal.trans(Laws.WDL, F.value(p), V.terminal(p), Laws.Draw{}, ended,
+  ended = PV.ended(p, K.and_right(Bool.not(Laws.in_check(p)), empty, stale))
+  Equal.trans(Laws.WDL, PV.value(p), V.terminal(p), Laws.Draw{}, ended,
     safe_value(Nat.is_lt(C.clock(p), 100n), Laws.in_check(p), empty, unchecked(Laws.in_check(p), empty, stale)))
 
 def Laws.stalemate_draw(p, stale):
@@ -310,46 +325,46 @@ def bare_weight(+board: C.Board, bare: B.Bare(board)) -> {W.board(board) == 0n :
       %Equal.sym(Nat, W.kind(k), 0n, Equal.cong(C.KindOfMan, Nat, W.kind, k, C.King{}, B.king_id(k, one))) : {Nat.add(_, W.board(t)) == 0n : Nat}
       bare_weight(t, rest)
 
-def bare_score(+p: C.Position, inv: Move.Invariant(p)) -> {Laws.value(p) == V.value(p) : Laws.WDL}:
+def bare_score(+p: C.Position, inv: Move.Invariant(p)) -> {F.value(p) == V.value(p) : Laws.WDL}:
   match p:
     case C.Pos{+b, +w, +r, +ep, +h}:
       (bare, _) = inv
       F.reduced(Nat.sub(100n, h), C.Pos{b, w, r, ep, h}, W.lower(0n, W.board(b), 1n, Equal.sym(Nat, W.board(b), 0n, bare_weight(b, bare)), Unit{}))
 
-def invariant_value(+p: C.Position, +inv: Move.Invariant(p)) -> {Laws.value(p) == Laws.Draw{} : Laws.WDL}:
-  %Equal.sym(Laws.WDL, Laws.value(p), V.value(p), bare_score(p, inv)) : {_ == Laws.Draw{} : Laws.WDL}
+def invariant_value(+p: C.Position, +inv: Move.Invariant(p)) -> {F.value(p) == Laws.Draw{} : Laws.WDL}:
+  %Equal.sym(Laws.WDL, F.value(p), V.value(p), bare_score(p, inv)) : {_ == Laws.Draw{} : Laws.WDL}
   inactive = V.no_extra(p, V.bare_inactive(p, inv))
   Equal.trans(Laws.WDL, V.value(p), V.terminal(p), Laws.Draw{}, V.inactive(Nat.sub(100n, C.clock(p)), p, inactive),
     safe_value(Nat.is_lt(C.clock(p), 100n), Laws.in_check(p), Laws.no_moves(Laws.moves(p)), no_check(p, inv)))
 
 def drawn_children(+h: Nat, +xs: List<&2, C.MoveResult>, good: Move.GoodList(h, xs)) ->
-    Drawn(~Laws.value, positions(xs)):
+    Drawn(~p => F.value(p), positions(xs)):
   match xs:
     case Nil{}: Unit{}
     case C.Played{_, +q, _} <> +tail:
       ((inv, clock), rest) = good
       (invariant_value(q, inv), drawn_children(h, tail, rest))
 
-def best_draw(+xs: List<&2, C.MoveResult>, drawn: Drawn(~Laws.value, positions(xs)), live: {Laws.no_moves(xs) == False{} : Bool}) ->
-    {Laws.best_child(~q => Laws.flip(Laws.value(q)), xs) == Laws.Draw{} : Laws.WDL}:
+def best_draw(+xs: List<&2, C.MoveResult>, drawn: Drawn(~p => F.value(p), positions(xs)), live: {Laws.no_moves(xs) == False{} : Bool}) ->
+    {Laws.best_child(~q => Laws.flip(F.value(q)), xs) == Laws.Draw{} : Laws.WDL}:
   match xs:
     case Nil{}: Empty.absurd({Laws.Loss{} == Laws.Draw{} : Laws.WDL}, Move.absurd_bool(Equal.sym(Bool, True{}, False{}, live)))
     case +head <> +tail:
       (one, rest) = drawn
-      %Equal.sym(Laws.WDL, Laws.value(Laws.child(head)), Laws.Draw{}, one) :
-        {List.foldl(~&2, ~C.MoveResult, ~Laws.WDL, ~v => m => Laws.better(v, Laws.flip(Laws.value(Laws.child(m)))), tail, Laws.better(Laws.Loss{}, Laws.flip(_))) == Laws.Draw{} : Laws.WDL}
-      folded(~Laws.value, tail, Laws.Draw{}, {==}, rest)
+      %Equal.sym(Laws.WDL, F.value(Laws.child(head)), Laws.Draw{}, one) :
+        {List.foldl(~&2, ~C.MoveResult, ~Laws.WDL, ~v => m => Laws.better(v, Laws.flip(F.value(Laws.child(m)))), tail, Laws.better(Laws.Loss{}, Laws.flip(_))) == Laws.Draw{} : Laws.WDL}
+      folded(~p => F.value(p), tail, Laws.Draw{}, {==}, rest)
 
 def Laws.legal_moves_exact(p, m):
   Equal.trans(E.Rows, Laws.for_move(m, Laws.moves(p)), Laws.for_move(m, E.moves_to(p, 64n)), C.reference(p, m),
     Equal.cong(E.Rows, E.Rows, ms => Laws.for_move(m, ms), Laws.moves(p), E.moves_to(p, 64n), Fast.exact(p, 64n)), E.exact(p, m))
 
 def optimal_kings(+p: C.Position, +inv: Move.Invariant(p), live: {Laws.no_moves(Laws.moves(p)) == False{} : Bool}) ->
-    {Laws.value(p) == Laws.best_child(~q => Laws.flip(Laws.value(q)), Laws.moves(p)) : Laws.WDL}:
+    {F.value(p) == Laws.best_child(~q => Laws.flip(F.value(q)), Laws.moves(p)) : Laws.WDL}:
   good = good_suffix(~Laws.moves, ~q => m => Laws.legal_moves_exact(q, m), Laws.moves(p), [], p, inv, {==})
-  %Equal.sym(Laws.WDL, Laws.value(p), Laws.Draw{}, invariant_value(p, inv)) :
-    {_ == Laws.best_child(~q => Laws.flip(Laws.value(q)), Laws.moves(p)) : Laws.WDL}
-  Equal.sym(Laws.WDL, Laws.best_child(~q => Laws.flip(Laws.value(q)), Laws.moves(p)), Laws.Draw{},
+  %Equal.sym(Laws.WDL, F.value(p), Laws.Draw{}, invariant_value(p, inv)) :
+    {_ == Laws.best_child(~q => Laws.flip(F.value(q)), Laws.moves(p)) : Laws.WDL}
+  Equal.sym(Laws.WDL, Laws.best_child(~q => Laws.flip(F.value(q)), Laws.moves(p)), Laws.Draw{},
             best_draw(Laws.moves(p), drawn_children(C.clock(p), Laws.moves(p), good), live))
 
 def exhausted_below(+limit: Nat, +h: Nat, zero: {Nat.sub(limit, h) == 0n : Nat}, below: {Nat.is_lt(h, limit) == True{} : Bool}) -> Empty:
@@ -390,45 +405,75 @@ def one_bound(+n: Nat, eq: {n == 1n : Nat}) -> W.Le(n, 1n):
 
 def small_optimal(+p: C.Position, +room: W.Le(W.pieces(p), 1n),
     old: {V.value(p) == Laws.best_child(~q => Laws.flip(V.value(q)), Laws.moves(p)) : Laws.WDL}) ->
-    {Laws.value(p) == Laws.best_child(~q => Laws.flip(Laws.value(q)), Laws.moves(p)) : Laws.WDL}:
+    {F.value(p) == Laws.best_child(~q => Laws.flip(F.value(q)), Laws.moves(p)) : Laws.WDL}:
   +n = W.pieces(p)
   +h = C.clock(p)
-  %Equal.sym(Laws.WDL, Laws.value(p), V.value(p), F.reduced(Nat.sub(100n, h), p, room)) :
-    {_ == Laws.best_child(~q => Laws.flip(Laws.value(q)), Laws.moves(p)) : Laws.WDL}
+  %Equal.sym(Laws.WDL, F.value(p), V.value(p), F.reduced(Nat.sub(100n, h), p, room)) :
+    {_ == Laws.best_child(~q => Laws.flip(F.value(q)), Laws.moves(p)) : Laws.WDL}
   Equal.trans(Laws.WDL, V.value(p), Laws.best_child(~q => Laws.flip(V.value(q)), Laws.moves(p)),
-    Laws.best_child(~q => Laws.flip(Laws.value(q)), Laws.moves(p)), old,
+    Laws.best_child(~q => Laws.flip(F.value(q)), Laws.moves(p)), old,
     F.reduced_best(h, n, Laws.moves(p), Laws.Loss{}, room, P.legal(p, W.weaken(n, 1n, room))))
 
 def three_optimal(+p: C.Position, +one: {W.pieces(p) == 1n : Nat}, below: {Nat.is_lt(C.clock(p), 100n) == True{} : Bool},
                   live: {Laws.no_moves(Laws.moves(p)) == False{} : Bool}) ->
-    {Laws.value(p) == Laws.best_child(~q => Laws.flip(Laws.value(q)), Laws.moves(p)) : Laws.WDL}:
+    {F.value(p) == Laws.best_child(~q => Laws.flip(F.value(q)), Laws.moves(p)) : Laws.WDL}:
   +room = one_bound(W.pieces(p), one)
   small_optimal(p, room, three_man_layer(Nat.sub(100n, C.clock(p)), p, {==}, one, room, below, live))
 
 def four_optimal(+f: Nat, +p: C.Position, +eq: {Nat.sub(100n, C.clock(p)) == f : Nat}, +two: {W.pieces(p) == 2n : Nat},
                  below: {Nat.is_lt(C.clock(p), 100n) == True{} : Bool}, live: {Laws.no_moves(Laws.moves(p)) == False{} : Bool}) ->
-    {Laws.value(p) == Laws.best_child(~q => Laws.flip(Laws.value(q)), Laws.moves(p)) : Laws.WDL}:
+    {F.value(p) == Laws.best_child(~q => Laws.flip(F.value(q)), Laws.moves(p)) : Laws.WDL}:
   match f:
-    case 0n: Empty.absurd({Laws.value(p) == Laws.best_child(~q => Laws.flip(Laws.value(q)), Laws.moves(p)) : Laws.WDL}, exhausted_below(100n, C.clock(p), eq, below))
+    case 0n: Empty.absurd({F.value(p) == Laws.best_child(~q => Laws.flip(F.value(q)), Laws.moves(p)) : Laws.WDL}, exhausted_below(100n, C.clock(p), eq, below))
     case 1n++n:
       +h = C.clock(p)
       +m = W.pieces(p)
       +room = W.lower(2n, m, 2n, Equal.sym(Nat, m, 2n, two), Unit{})
       next = Pair.snd({Nat.is_lt(h, 100n) == True{} : Bool}, {Nat.sub(100n, 1n+h) == n : Nat}, budget_step(100n, h, n, eq))
-      %Equal.sym(Nat, Nat.sub(100n, h), 1n+n, eq) : {F.layer(_, p) == Laws.best_child(~q => Laws.flip(Laws.value(q)), Laws.moves(p)) : Laws.WDL}
-      Equal.trans(Laws.WDL, F.layer(1n+n, p), F.fold(n, Laws.moves(p), Laws.Loss{}), Laws.best_child(~q => Laws.flip(Laws.value(q)), Laws.moves(p)),
+      %Equal.sym(Nat, Nat.sub(100n, h), 1n+n, eq) : {F.layer(_, p) == Laws.best_child(~q => Laws.flip(F.value(q)), Laws.moves(p)) : Laws.WDL}
+      Equal.trans(Laws.WDL, F.layer(1n+n, p), F.fold(n, Laws.moves(p), Laws.Loss{}), Laws.best_child(~q => Laws.flip(F.value(q)), Laws.moves(p)),
         F.at_live(n, p, Equal.cong(Nat, Bool, W.single, m, 2n, two), live),
         F.best(n, h, m, Laws.moves(p), Laws.Loss{}, room, P.legal(p, room), next))
+
+def bare_room(+p: C.Position, inv: Move.Invariant(p)) -> W.Le(W.pieces(p), 2n):
+  match p:
+    case C.Pos{+b, _, _, _, _}:
+      (bare, _) = inv
+      W.lower(0n, W.board(b), 2n, Equal.sym(Nat, W.board(b), 0n, bare_weight(b, bare)), Unit{})
+
+def two_bound(+n: Nat, eq: {n == 2n : Nat}) -> W.Le(n, 2n):
+  W.lower(2n, n, 2n, Equal.sym(Nat, n, 2n, eq), Unit{})
+
+def pawn_weight(+pair: A.PawnPair) -> {PV.legacy(W.total(A.pawn_material(pair))) == False{} : Bool}:
+  match pair:
+    case A.Allied{A.Officer{A.Queen{}}}: {==}
+    case A.Allied{A.Officer{A.Rook{}}}: {==}
+    case A.Allied{A.Officer{A.Bishop{}}}: {==}
+    case A.Allied{A.Officer{A.Knight{}}}: {==}
+    case A.Allied{A.Pawn{}}: {==}
+    case A.Opposed{A.Officer{A.Queen{}}}: {==}
+    case A.Opposed{A.Officer{A.Rook{}}}: {==}
+    case A.Opposed{A.Officer{A.Bishop{}}}: {==}
+    case A.Opposed{A.Officer{A.Knight{}}}: {==}
+    case A.Opposed{A.Pawn{}}: {==}
 
 def optimal(+family: A.Family, +p: C.Position, domain: Laws.Playable(A.domain(family), p),
             below: {Nat.is_lt(C.clock(p), 100n) == True{} : Bool}, live: {Laws.no_moves(Laws.moves(p)) == False{} : Bool}) ->
     {Laws.value(p) == Laws.best_child(~q => Laws.flip(Laws.value(q)), Laws.moves(p)) : Laws.WDL}:
   match family:
-    case A.Kings{}: optimal_kings(p, playable_invariant(p, domain), live)
-    case A.Three{+x}: three_optimal(p, three_weight(x, p, domain), below, live)
+    case A.Kings{}:
+      +inv = playable_invariant(p, domain)
+      PV.old_optimal(p, bare_room(p, inv), optimal_kings(p, inv, live))
+    case A.Three{+x}:
+      +one = three_weight(x, p, domain)
+      PV.old_optimal(p, W.weaken(W.pieces(p), 1n, one_bound(W.pieces(p), one)), three_optimal(p, one, below, live))
     case A.Four{+pair}:
-      two = Equal.trans(Nat, W.pieces(p), W.total(A.material(pair)), 2n, material_weight(A.material(pair), p, domain), A.two(pair))
-      four_optimal(Nat.sub(100n, C.clock(p)), p, {==}, two, below, live)
+      +two = Equal.trans(Nat, W.pieces(p), W.total(A.material(pair)), 2n, material_weight(A.material(pair), p, domain), A.two(pair))
+      PV.old_optimal(p, two_bound(W.pieces(p), two), four_optimal(Nat.sub(100n, C.clock(p)), p, {==}, two, below, live))
+    case A.PawnFour{+pair}:
+      big = Equal.trans(Bool, PV.legacy(W.pieces(p)), PV.legacy(W.total(A.pawn_material(pair))), False{},
+        Equal.cong(Nat, Bool, PV.legacy, W.pieces(p), W.total(A.pawn_material(pair)), material_weight(A.pawn_material(pair), p, domain)), pawn_weight(pair))
+      PV.optimal(p, big, below, live)
 
 def playable_family(+m: M.Supported, +p: C.Position, domain: Laws.Playable(M.class_for(m), p)) -> Laws.Playable(A.domain(A.family(m)), p):
   %A.classified(m) : Laws.Playable(_, p)
@@ -452,7 +497,8 @@ def three_correct(make: @+prefix:U32 -> Layers.Table, +x: X.Extra, +p: C.Positio
       +cls = {mat : {M.class_of(b) == X.material(x) : M.Class}}
       +admitted = {adm : {M.admissible(b, w) == True{} : Bool}}
       +pos = {C.Pos{b, w, r, ep, h} : C.Position}
-      same = F.reduced(Nat.sub(100n, h), pos, one_bound(W.pieces(pos), three_weight(x, pos, (cls, admitted))))
+      +room = one_bound(W.pieces(pos), three_weight(x, pos, (cls, admitted)))
+      same = Equal.trans(Laws.WDL, PV.value(pos), F.value(pos), V.value(pos), PV.old_score(pos, PV.old(W.pieces(pos), W.weaken(W.pieces(pos), 1n, room))), F.reduced(Nat.sub(100n, h), pos, room))
       %Equal.sym(Laws.WDL, Laws.value(pos), V.value(pos), same) : {QT.probe(x, make(I.prefix(x)), pos) == Some{_} : Maybe<Laws.WDL>}
       generated(x, pos, ((cls, admitted), flags))
 
@@ -465,18 +511,40 @@ def kings_correct(+p: C.Position, root: Laws.Root(B.material(), p)) ->
       +cls = {mat : {M.class_of(b) == B.material() : M.Class}}
       +admitted = {adm : {M.admissible(b, w) == True{} : Bool}}
       +pos = {C.Pos{b, w, r, ep, h} : C.Position}
-      probe_value(~Laws.value, pos, probe_member(pos, ((cls, admitted), flags)), invariant_value(pos, playable_invariant(pos, (cls, admitted))))
+      +inv = playable_invariant(pos, (cls, admitted))
+      probe_value(~Laws.value, pos, probe_member(pos, ((cls, admitted), flags)), Equal.trans(Laws.WDL, PV.value(pos), F.value(pos), Laws.Draw{},
+        PV.old_score(pos, PV.old(W.pieces(pos), bare_room(pos, inv))), invariant_value(pos, inv)))
 
-def table_correct(make: @+prefix:U32 -> Layers.Table, four: @+pair:A.Pairing -> FT.Tables, +family: A.Family, +p: C.Position, root: Laws.Root(A.domain(family), p),
+def four_correct(four: @+pair:A.Pairing -> FT.Tables, +pair: A.Pairing, +p: C.Position, root: Laws.Root(A.material(pair), p),
+    generated: @+a:A.Pairing -> @+q:C.Position -> Laws.Root(A.material(a), q) -> {FT.probe(25n, a, four(a), q) == Some{F.value(q)} : Maybe<Laws.WDL>}) ->
+    {FT.probe(25n, pair, four(pair), p) == Some{PV.value(p)} : Maybe<Laws.WDL>}:
+  match p:
+    case C.Pos{+b, +w, +r, +ep, +h}:
+      ((mat, ok), flags) = root
+      +cls = {mat : {M.class_of(b) == A.material(pair) : M.Class}}
+      +pos = {C.Pos{b, w, r, ep, h} : C.Position}
+      two = Equal.trans(Nat, W.board(b), W.total(A.material(pair)), 2n, W.classified(b, A.material(pair), cls), A.two(pair))
+      %Equal.sym(Laws.WDL, PV.value(pos), F.value(pos), PV.old_score(pos, PV.old(W.pieces(pos), two_bound(W.pieces(pos), two)))) :
+        {FT.probe(25n, pair, four(pair), pos) == Some{_} : Maybe<Laws.WDL>}
+      generated(pair, pos, ((cls, ok), flags))
+
+def table_correct(make: @+prefix:U32 -> Layers.Table, four: @+pair:A.Pairing -> FT.Tables, pawn: @+pair:A.PawnPair -> PC.Book, +family: A.Family, +p: C.Position, root: Laws.Root(A.domain(family), p),
     three_ok: @+piece:X.Extra -> @+q:C.Position -> Laws.Root(X.material(piece), q) ->
       {QT.probe(piece, make(I.prefix(piece)), q) == Some{V.value(q)} : Maybe<Laws.WDL>},
     four_ok: @+pair:A.Pairing -> @+q:C.Position -> Laws.Root(A.material(pair), q) ->
-      {FT.probe(25n, pair, four(pair), q) == Some{F.value(q)} : Maybe<Laws.WDL>}) ->
-    {Laws.probe(build(make, four, family), p) == Some{Laws.value(p)} : Maybe<Laws.WDL>}:
+      {FT.probe(25n, pair, four(pair), q) == Some{F.value(q)} : Maybe<Laws.WDL>},
+    pawn_ok: @+pair:A.PawnPair -> @+q:C.Position -> Laws.Root(A.pawn_material(pair), q) ->
+      {PT.probe(pair, pawn(pair), q) == Some{PV.value(q)} : Maybe<Laws.WDL>}) ->
+    {Laws.probe(build(make, four, pawn, family), p) == Some{Laws.value(p)} : Maybe<Laws.WDL>}:
   match family:
     case A.Kings{}: kings_correct(p, root)
     case A.Three{+x}: three_correct(make, x, p, root, three_ok)
-    case A.Four{+pair}: four_ok(pair, p, root)
+    case A.Four{+pair}: four_correct(four, pair, p, root, four_ok)
+    case A.PawnFour{+pair}: pawn_ok(pair, p, root)
+
+def generated_correct(+family: A.Family, +p: C.Position, root: Laws.Root(A.domain(family), p)) ->
+    {Laws.probe(generate(family), p) == Some{Laws.value(p)} : Maybe<Laws.WDL>}:
+  table_correct(Layers.generate(20n, 100n, 0n), FT.generate(25n, 20n), PT.generate(19n, 25n, 20n), family, p, root, QT.correct, FT.correct(25n, 20n), PT.correct(19n, 25n, 20n))
 
 def Laws.tablebase_correct(material, p, root):
-  table_correct(Layers.generate(20n, 100n, 0n), FT.generate(25n, 20n), A.family(material), p, root_family(material, p, root), QT.correct, FT.correct(25n, 20n))
+  generated_correct(A.family(material), p, root_family(material, p, root))
