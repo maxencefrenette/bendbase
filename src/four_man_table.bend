@@ -1,6 +1,7 @@
 import Base
 import ./table_address.bend as Addr
-import ../laws/material.bend as M
+import ../laws/material.bend as Material
+import ./material_class.bend as M
 import ../laws/move_rules.bend as C
 import ../laws/laws.bend as L
 import ./four_man_material.bend as A
@@ -124,12 +125,12 @@ def score_correct(+width: Nat, +pair: A.Pairing, +tables: Tables, +h: Nat, +p: C
     case 1n+_: {==}
 
 def admissible(+b: C.Board, w: Bool) -> Bool:
-  Nat.is_eq(List.length(&2, C.Cell, b), 64n) && Nat.is_eq(M.king_count(True{}, b), 1n) && Nat.is_eq(M.king_count(False{}, b), 1n) &&
-    M.pawn_ranks(b, 0) && Fast.safe(64n, b, Bool.not(w))
+  Nat.is_eq(List.length(&2, C.Cell, b), 64n) && Nat.is_eq(Material.king_count(True{}, b), 1n) && Nat.is_eq(Material.king_count(False{}, b), 1n) &&
+    Material.pawn_ranks(b, 0) && Fast.safe(64n, b, Bool.not(w))
 
-def admitted(+b: C.Board, +w: Bool, yes: {M.admissible(b, w) == True{} : Bool}) -> {admissible(b, w) == True{} : Bool}:
+def admitted(+b: C.Board, +w: Bool, yes: {Material.admissible(b, w) == True{} : Bool}) -> {admissible(b, w) == True{} : Bool}:
   %Equal.sym(Bool, Fast.safe(64n, b, Bool.not(w)), C.king_safe(64n, b, Bool.not(w)), Fast.safe_exact(64n, b, Bool.not(w))) :
-    {Nat.is_eq(List.length(&2, C.Cell, b), 64n) && Nat.is_eq(M.king_count(True{}, b), 1n) && Nat.is_eq(M.king_count(False{}, b), 1n) && M.pawn_ranks(b, 0) && _ == True{} : Bool}
+    {Nat.is_eq(List.length(&2, C.Cell, b), 64n) && Nat.is_eq(Material.king_count(True{}, b), 1n) && Nat.is_eq(Material.king_count(False{}, b), 1n) && Material.pawn_ranks(b, 0) && _ == True{} : Bool}
   yes
 
 def valid_board(valid: @+board:C.Board -> Bool -> Bool, p: C.Position) -> Bool:
@@ -137,7 +138,7 @@ def valid_board(valid: @+board:C.Board -> Bool -> Bool, p: C.Position) -> Bool:
     case C.Pos{board, w, _, _, _}: valid(board, w)
 
 def matches(material: M.Class, valid: @+board:C.Board -> Bool -> Bool, +p: C.Position) -> Bool:
-  A.same(M.canonical(L.material_of(p)), material) && valid_board(valid, p)
+  A.same(M.canonical(M.of_position(p)), material) && valid_board(valid, p)
 
 def belongs(pair: A.Pairing, valid: @+board:C.Board -> Bool -> Bool, p: C.Position) -> Bool:
   matches(A.material(pair), valid, p)

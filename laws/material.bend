@@ -1,91 +1,42 @@
 import Base
 import ./move_rules.bend as Chess
 
-# One king per side is implicit. KPPvK is Versus{Army{0n, 0n, 0n, 0n, 2n}, Army{0n, 0n, 0n, 0n, 0n}}
-# with Nat counts in queen, rook, bishop, knight, pawn order.
-type Side is Data:
-  Army{queens: Nat, rooks: Nat, bishops: Nat, knights: Nat, pawns: Nat}
+# Each army also has one implicit king.
+type Army is Data:
+  Army{pawns: Nat, knights: Nat, bishops: Nat, rooks: Nat, queens: Nat}
 
-type Class is Data:
-  Versus{first: Side, second: Side}
-
-def extras(s: Side) -> Nat:
+def extras(s: Army) -> Nat:
   match s:
-    case Army{q, r, b, n, p}: (q + r + b + n + p : Nat)
+    case Army{p, n, b, r, q}: (q + r + b + n + p : Nat)
 
-def piece_count(c: Class) -> Nat:
-  match c:
-    case Versus{a, b}: 2n+(extras(a) + extras(b) : Nat)
+def piece_count(white: Army, black: Army) -> Nat:
+  2n+(extras(white) + extras(black) : Nat)
 
 def supported_size(n: Nat) -> Bool: (n <= 10n : Nat)
 
-def supported(c: Class) -> Bool:
-  supported_size(piece_count(c))
-
-# Put the longer army first, breaking ties by piece counts in Q, R, B, N, P order.
-def then_cmp(c: Cmp, later: Cmp) -> Cmp:
-  match c:
-    case EQ{}: later
-    case x: x
-
-def ranks(s: Side) -> List<&2, Nat>:
-  match s:
-    case Army{+q, +r, +b, +n, +p}: [(q + r + b + n + p : Nat), q, r, b, n, p]
-
-def compare_ranks(xs: List<&2, Nat>, ys: List<&2, Nat>) -> Cmp:
-  match xs ys:
-    case Nil{} Nil{}: EQ{}
-    case Nil{} _: LT{}
-    case _ Nil{}: GT{}
-    case x <> xt y <> yt: then_cmp(Nat.cmp(x, y), compare_ranks(xt, yt))
-
-def order(a: Side, b: Side) -> Cmp:
-  compare_ranks(ranks(a), ranks(b))
-
-# A selector for all distinct classes of a size, counting both kings.
-def of_size(n: Nat, c: Class) -> Bool:
-  match c:
-    case Versus{+a, +b}:
-      Cmp.is_ge(order(a, b)) && Nat.is_eq(piece_count(Versus{a, b}), n)
-
-def add(k: Chess.KindOfMan, s: Side) -> Side:
+def add(k: Chess.KindOfMan, s: Army) -> Army:
   match k s:
-    case Chess.Queen{} Army{q, r, b, n, p}: Army{1n+q, r, b, n, p}
-    case Chess.Rook{} Army{q, r, b, n, p}: Army{q, 1n+r, b, n, p}
-    case Chess.Bishop{} Army{q, r, b, n, p}: Army{q, r, 1n+b, n, p}
-    case Chess.Knight{} Army{q, r, b, n, p}: Army{q, r, b, 1n+n, p}
-    case Chess.Pawn{} Army{q, r, b, n, p}: Army{q, r, b, n, 1n+p}
+    case Chess.Queen{} Army{p, n, b, r, q}: Army{p, n, b, r, 1n+q}
+    case Chess.Rook{} Army{p, n, b, r, q}: Army{p, n, b, 1n+r, q}
+    case Chess.Bishop{} Army{p, n, b, r, q}: Army{p, n, 1n+b, r, q}
+    case Chess.Knight{} Army{p, n, b, r, q}: Army{p, 1n+n, b, r, q}
+    case Chess.Pawn{} Army{p, n, b, r, q}: Army{1n+p, n, b, r, q}
     case Chess.King{} s: s
 
-def tally_if(same: Bool, k: Chess.KindOfMan, s: Side) -> Side:
+def tally_if(same: Bool, k: Chess.KindOfMan, s: Army) -> Army:
   match same:
     case True{}: add(k, s)
     case False{}: s
 
-def tally(w: Bool, c: Chess.Cell, s: Side) -> Side:
+def tally(w: Bool, c: Chess.Cell, s: Army) -> Army:
   match c:
     case Chess.Vacant{}: s
     case Chess.Man{color, k}: tally_if(Bool.not(Bool.xor(color, w)), k, s)
 
-def army(board: Chess.Board, +white: Bool) -> Side:
+def army(board: Chess.Board, +white: Bool) -> Army:
   match board:
     case Nil{}: Army{0n, 0n, 0n, 0n, 0n}
     case cell <> rest: tally(white, cell, army(rest, white))
-
-def orient(swap: Bool, a: Side, b: Side) -> Class:
-  match swap:
-    case True{}: Versus{b, a}
-    case False{}: Versus{a, b}
-
-def canonical(c: Class) -> Class:
-  match c:
-    case Versus{+a, +b}: orient(Cmp.is_lt(order(a, b)), a, b)
-
-def armies(+board: Chess.Board) -> Class:
-  Versus{army(board, True{}), army(board, False{})}
-
-def class_of(board: Chess.Board) -> Class:
-  canonical(armies(board))
 
 # Local root admissibility: 64 squares, both kings, no back-rank pawns,
 # and the king of the side that just moved is safe. Play may start in check.

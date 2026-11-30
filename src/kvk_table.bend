@@ -1,5 +1,6 @@
 import Base
 import ../laws/material.bend as Material
+import ./material_class.bend as M
 import ../laws/move_rules.bend as Chess
 
 # KvK has no position entries in its byte representation.
@@ -12,9 +13,9 @@ type Answer is Data:
   Draw{}
   Outside{}
 
-def covers(c: Material.Class) -> Bool:
+def covers(c: M.Class) -> Bool:
   match c:
-    case Material.Versus{Material.Army{0n, 0n, 0n, 0n, 0n}, Material.Army{0n, 0n, 0n, 0n, 0n}}: True{}
+    case M.Versus{Material.Army{0n, 0n, 0n, 0n, 0n}, Material.Army{0n, 0n, 0n, 0n, 0n}}: True{}
     case _: False{}
 
 def answer(covered: Bool) -> Answer:
@@ -27,7 +28,7 @@ def answer(covered: Bool) -> Answer:
 def belongs(valid: @+board:Chess.Board -> Bool -> Bool, p: Chess.Position) -> Bool:
   match p:
     case Chess.Pos{+board, white, _, _, _}:
-      covers(Material.class_of(board)) && valid(board, white)
+      covers(M.class_of(board)) && valid(board, white)
 
 def probe(t: Table, p: Chess.Position) -> Answer:
   match t:

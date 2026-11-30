@@ -1,11 +1,10 @@
 import Base
-import ../laws/laws.bend as L
 import ../laws/move_rules.bend as C
 
-def width(kind: L.TableKind, ordinary: Nat) -> Nat:
-  match kind:
-    case L.WithoutCastling{}: ordinary
-    case L.WithCastling{}: 4n+ordinary
+def width(castling: Bool, ordinary: Nat) -> Nat:
+  match castling:
+    case False{}: ordinary
+    case True{}: 4n+ordinary
 
 # Each right requires the original rook and king on their home squares.
 def side(+board: C.Board, +white: Bool, +rights: U32, king: U32, queen_rook: U32, king_rook: U32) -> Bool:

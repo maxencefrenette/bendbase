@@ -1,5 +1,6 @@
 import Base
-import ../laws/material.bend as M
+import ../laws/material.bend as Material
+import ./material_class.bend as M
 import ../laws/move_rules.bend as C
 import ./bare_board.bend as B
 import ./material_weight.bend as W
@@ -76,15 +77,15 @@ def oriented(swap: Bool, allied: Bool, x: Piece, y: Piece) -> Pairing:
 def pairing(allied: Bool, +x: Piece, +y: Piece) -> Pairing:
   oriented(U32.is_lt(piece_id(y), piece_id(x)), allied, x, y)
 
-def one(p: Piece) -> M.Side:
-  M.add(kind(p), B.empty_army())
+def one(p: Piece) -> Material.Army:
+  Material.add(kind(p), B.empty_army())
 
 def single_material(p: Piece) -> M.Class:
   M.Versus{one(p), B.empty_army()}
 
 def material(pair: Pairing) -> M.Class:
   match pair:
-    case Together{a, b}: M.Versus{M.add(kind(a), one(b)), B.empty_army()}
+    case Together{a, b}: M.Versus{Material.add(kind(a), one(b)), B.empty_army()}
     case Apart{a, b}: M.Versus{one(a), one(b)}
 
 def companion(p: Partner) -> C.KindOfMan:
@@ -94,9 +95,9 @@ def companion(p: Partner) -> C.KindOfMan:
 
 def pawn_material(pair: PawnEnding) -> M.Class:
   match pair:
-    case LonePawn{}: M.Versus{M.add(C.Pawn{}, B.empty_army()), B.empty_army()}
-    case Allied{x}: M.Versus{M.add(companion(x), M.add(C.Pawn{}, B.empty_army())), B.empty_army()}
-    case Opposed{x}: M.Versus{M.add(companion(x), B.empty_army()), M.add(C.Pawn{}, B.empty_army())}
+    case LonePawn{}: M.Versus{Material.add(C.Pawn{}, B.empty_army()), B.empty_army()}
+    case Allied{x}: M.Versus{Material.add(companion(x), Material.add(C.Pawn{}, B.empty_army())), B.empty_army()}
+    case Opposed{x}: M.Versus{Material.add(companion(x), B.empty_army()), Material.add(C.Pawn{}, B.empty_army())}
 
 def domain(f: Family) -> M.Class:
   match f:
@@ -109,7 +110,7 @@ def Playable(material: M.Class, p: C.Position) -> Type:
   match p:
     case C.Pos{+board, white, _, _, _}:
       {M.class_of(board) == material : M.Class} &
-      {M.admissible(board, white) == True{} : Bool}
+      {Material.admissible(board, white) == True{} : Bool}
 
 def weight(+p: Piece) -> {W.kind(kind(p)) == 1n : Nat}:
   match p:
@@ -128,7 +129,7 @@ def singleton(+p: Piece) -> {W.side(one(p)) == 1n : Nat}:
 def two(+pair: Pairing) -> {W.total(material(pair)) == 2n : Nat}:
   match pair:
     case Together{+a, +b}:
-      %Equal.sym(Nat, W.side(M.add(kind(a), one(b))), Nat.add(W.kind(kind(a)), W.side(one(b))), W.raised(kind(a), one(b))) :
+      %Equal.sym(Nat, W.side(Material.add(kind(a), one(b))), Nat.add(W.kind(kind(a)), W.side(one(b))), W.raised(kind(a), one(b))) :
         {Nat.add(_, 0n) == 2n : Nat}
       %Equal.sym(Nat, W.kind(kind(a)), 1n, weight(a)) : {Nat.add(Nat.add(_, W.side(one(b))), 0n) == 2n : Nat}
       %Equal.sym(Nat, W.side(one(b)), 1n, singleton(b)) : {Nat.add(1n+_, 0n) == 2n : Nat}

@@ -210,6 +210,10 @@ def same(a: Move, b: Move) -> Bool:
 type Position is Data:
   Pos{board: Board, white: Bool, rights: U32, ep: U32, halfmoves: Nat}
 
+def board(p: Position) -> Board:
+  match p:
+    case Pos{b, _, _, _, _}: b
+
 def clock(p: Position) -> Nat:
   match p:
     case Pos{_, _, _, _, h}: h

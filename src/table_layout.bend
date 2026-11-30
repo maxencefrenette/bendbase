@@ -1,7 +1,6 @@
 import Base
 import ./table_address.bend as Addr
 import ../laws/move_rules.bend as C
-import ../laws/laws.bend as L
 import ./castling.bend as Castle
 import ./pawn_index.bend as Pawns
 import ./five_man_index.bend as Material
@@ -15,7 +14,7 @@ type Pieces is Data:
   Grouped{groups: Material.Groups, pawns: Material.Pawns}
 
 type Layout is Data:
-  Layout{kind: L.TableKind, pieces: Pieces}
+  Layout{castling: Bool, pieces: Pieces}
 
 def slice_id(layout: Layout) -> Material.Slice:
   match layout:
@@ -45,13 +44,13 @@ def extras(layout: Layout, b: C.Board, k: Addr.Key) -> C.Board:
 
 def board_key(layout: Layout, k: Addr.Key) -> Addr.Key:
   match layout:
-    case Layout{L.WithoutCastling{}, _}: k
-    case Layout{L.WithCastling{}, _}: Addr.without_rights(k)
+    case Layout{False{}, _}: k
+    case Layout{True{}, _}: Addr.without_rights(k)
 
 def rights(layout: Layout, k: Addr.Key) -> U32:
   match layout:
-    case Layout{L.WithoutCastling{}, _}: 0
-    case Layout{L.WithCastling{}, _}: U32.and(Addr.low(k), 15)
+    case Layout{False{}, _}: 0
+    case Layout{True{}, _}: U32.and(Addr.low(k), 15)
 
 def position(+layout: Layout, +address: Addr.Key, ep: U32, h: Nat) -> C.Position:
   +k = board_key(layout, address)
@@ -64,8 +63,8 @@ def mobile(pieces: Pieces, p: C.Position) -> Addr.Key:
 
 def key(layout: Layout, +p: C.Position) -> Addr.Key:
   match layout:
-    case Layout{L.WithoutCastling{}, pieces}: mobile(pieces, p)
-    case Layout{L.WithCastling{}, pieces}: Addr.with_rights(mobile(pieces, p), Castle.rights(p))
+    case Layout{False{}, pieces}: mobile(pieces, p)
+    case Layout{True{}, pieces}: Addr.with_rights(mobile(pieces, p), Castle.rights(p))
 
 def distinct(layout: Layout, k: Addr.Key) -> Bool:
   match layout:

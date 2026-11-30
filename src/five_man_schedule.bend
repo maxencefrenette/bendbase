@@ -1,5 +1,6 @@
 import Base
-import ../laws/material.bend as M
+import ../laws/material.bend as Material
+import ./material_class.bend as M
 import ./four_man_material.bend as A
 import ./five_man_index.bend as I
 import ./pawn_index.bend as Pawn
@@ -9,22 +10,22 @@ def Classes() -> Data: List<&2, M.Class>
 
 def pawns(c: M.Class) -> Nat:
   match c:
-    case M.Versus{M.Army{_, _, _, _, p}, M.Army{_, _, _, _, q}}: Nat.add(p, q)
+    case M.Versus{Material.Army{p, _, _, _, _}, Material.Army{q, _, _, _, _}}: Nat.add(p, q)
 
 # A side may lose native officers or gain them by spending its pawns.
 # Choose the final counts directly, so identical pawns do not generate
 # the same promoted army once for every order of promotions.
 type Holdings is Data:
-  Holding{army: M.Side, pawns_left: Nat}
+  Holding{army: Material.Army, pawns_left: Nat}
 
-def set_officer(x: A.Piece, number: Nat, army: M.Side) -> M.Side:
+def set_officer(x: A.Piece, number: Nat, army: Material.Army) -> Material.Army:
   match x army:
-    case A.Queen{} M.Army{_, r, b, n, p}: M.Army{number, r, b, n, p}
-    case A.Rook{} M.Army{q, _, b, n, p}: M.Army{q, number, b, n, p}
-    case A.Bishop{} M.Army{q, r, _, n, p}: M.Army{q, r, number, n, p}
-    case A.Knight{} M.Army{q, r, b, _, p}: M.Army{q, r, b, number, p}
+    case A.Queen{} Material.Army{p, n, b, r, _}: Material.Army{p, n, b, r, number}
+    case A.Rook{} Material.Army{p, n, b, _, q}: Material.Army{p, n, b, number, q}
+    case A.Bishop{} Material.Army{p, n, _, r, q}: Material.Army{p, n, number, r, q}
+    case A.Knight{} Material.Army{p, _, b, r, q}: Material.Army{p, number, b, r, q}
 
-def counts(n: Nat, +kind: A.Piece, +native: Nat, +army: M.Side, +pawns_left: Nat, tail: List<&2, Holdings>) -> List<&2, Holdings>:
+def counts(n: Nat, +kind: A.Piece, +native: Nat, +army: Material.Army, +pawns_left: Nat, tail: List<&2, Holdings>) -> List<&2, Holdings>:
   match n:
     case 0n: tail
     case 1n++j:
@@ -36,33 +37,33 @@ def officers(+kind: A.Piece, +native: Nat, xs: List<&2, Holdings>) -> List<&2, H
     case Holding{army, +p} <> rest:
       counts(1n+Nat.add(native, p), kind, native, army, p, officers(kind, native, rest))
 
-def pawn_counts(n: Nat, +army: M.Side, tail: List<&2, M.Side>) -> List<&2, M.Side>:
+def pawn_counts(n: Nat, +army: Material.Army, tail: List<&2, Material.Army>) -> List<&2, Material.Army>:
   match n army:
     case 0n _: tail
-    case 1n++j M.Army{+q, +r, +b, +k, _}: M.Army{q, r, b, k, j} <> pawn_counts(j, M.Army{q, r, b, k, 0n}, tail)
+    case 1n++j Material.Army{_, +k, +b, +r, +q}: Material.Army{j, k, b, r, q} <> pawn_counts(j, Material.Army{0n, k, b, r, q}, tail)
 
-def finish(xs: List<&2, Holdings>) -> List<&2, M.Side>:
+def finish(xs: List<&2, Holdings>) -> List<&2, Material.Army>:
   match xs:
     case Nil{}: []
     case Holding{army, p} <> rest: pawn_counts(1n+p, army, finish(rest))
 
-def armies(side: M.Side) -> List<&2, M.Side>:
+def armies(side: Material.Army) -> List<&2, Material.Army>:
   match side:
-    case M.Army{q, r, b, n, p}:
-      start = {[Holding{M.Army{0n, 0n, 0n, 0n, 0n}, p}] : List<&2, Holdings>}
+    case Material.Army{p, n, b, r, q}:
+      start = {[Holding{Material.Army{0n, 0n, 0n, 0n, 0n}, p}] : List<&2, Holdings>}
       finish(officers(A.Knight{}, n, officers(A.Bishop{}, b, officers(A.Rook{}, r, officers(A.Queen{}, q, start)))))
 
-def reachable(source: M.Side, dest: M.Side) -> Bool:
+def reachable(source: Material.Army, dest: Material.Army) -> Bool:
   match source dest:
-    case M.Army{q, r, b, n, p} M.Army{x, y, z, k, left}:
+    case Material.Army{p, n, b, r, q} Material.Army{left, k, z, y, x}:
       spent = (left + Nat.sub(x, q) + Nat.sub(y, r) + Nat.sub(z, b) + Nat.sub(k, n) : Nat)
       Nat.is_le(spent, p)
 
-def reversed(root: M.Class, a: M.Side, b: M.Side) -> Bool:
+def reversed(root: M.Class, a: Material.Army, b: Material.Army) -> Bool:
   match root:
     case M.Versus{x, y}: reachable(x, b) && reachable(y, a)
 
-def opponents(+a: M.Side, bs: List<&2, M.Side>, +root: M.Class, tail: Classes) -> Classes:
+def opponents(+a: Material.Army, bs: List<&2, Material.Army>, +root: M.Class, tail: Classes) -> Classes:
   match bs:
     case Nil{}: tail
     case +b <> rest:
@@ -71,7 +72,7 @@ def opponents(+a: M.Side, bs: List<&2, M.Side>, +root: M.Class, tail: Classes) -
       skip = (swap && reversed(root, a, b)) || Nat.is_eq(M.piece_count(c), 2n) || A.same(c, root)
       List.filter.put(M.Class, c, opponents(a, rest, root, tail), Bool.not(skip))
 
-def pairs(xs: List<&2, M.Side>, +ys: List<&2, M.Side>, +root: M.Class) -> Classes:
+def pairs(xs: List<&2, Material.Army>, +ys: List<&2, Material.Army>, +root: M.Class) -> Classes:
   match xs:
     case Nil{}: []
     case a <> rest: opponents(a, ys, root, pairs(rest, ys, root))
@@ -93,7 +94,7 @@ def Layouts() -> Data: List<&2, I.Pawns>
 
 def colors(c: M.Class, +first_white: Bool) -> List<&2, Bool>:
   match c:
-    case M.Versus{M.Army{_, _, _, _, p}, M.Army{_, _, _, _, q}}:
+    case M.Versus{Material.Army{p, _, _, _, _}, Material.Army{q, _, _, _, _}}:
       List.append(&2, Bool, List.replicate(Bool, p, first_white), List.replicate(Bool, q, Bool.not(first_white)))
 
 # Add an identical pawn only above the squares already chosen for its color.

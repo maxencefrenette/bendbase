@@ -1,5 +1,6 @@
 import Base
-import ../laws/material.bend as M
+import ../laws/material.bend as Material
+import ./material_class.bend as M
 import ../laws/move_rules.bend as C
 import ./bare_board.bend as B
 import ./kvk_move.bend as Move
@@ -16,8 +17,8 @@ def kind(piece: Extra) -> C.KindOfMan:
     case Bishop{}: C.Bishop{}
     case Knight{}: C.Knight{}
 
-def army(piece: Extra) -> M.Side:
-  M.add(kind(piece), B.empty_army())
+def army(piece: Extra) -> Material.Army:
+  Material.add(kind(piece), B.empty_army())
 
 def material(piece: Extra) -> M.Class:
   M.Versus{army(piece), B.empty_army()}
@@ -37,30 +38,30 @@ def OneExtra(+board: C.Board, +owner: Bool) -> Data:
       Sigma<&2, &2, {color == owner : Bool}, _ => B.Bare(rest)>
     case _ <> _: Empty
 
-def remove(k: C.KindOfMan, s: M.Side) -> M.Side:
+def remove(k: C.KindOfMan, s: Material.Army) -> Material.Army:
   match k s:
-    case C.Queen{} M.Army{1n+q, r, b, n, p}: M.Army{q, r, b, n, p}
-    case C.Bishop{} M.Army{q, r, 1n+b, n, p}: M.Army{q, r, b, n, p}
-    case C.Knight{} M.Army{q, r, b, 1n+n, p}: M.Army{q, r, b, n, p}
+    case C.Queen{} Material.Army{p, n, b, r, 1n+q}: Material.Army{p, n, b, r, q}
+    case C.Bishop{} Material.Army{p, n, 1n+b, r, q}: Material.Army{p, n, b, r, q}
+    case C.Knight{} Material.Army{p, 1n+n, b, r, q}: Material.Army{p, n, b, r, q}
     case _ other: other
 
-def before_extra(+piece: Extra, +s: M.Side, eq: {M.add(kind(piece), s) == army(piece) : M.Side}) ->
-    {s == B.empty_army() : M.Side}:
+def before_extra(+piece: Extra, +s: Material.Army, eq: {Material.add(kind(piece), s) == army(piece) : Material.Army}) ->
+    {s == B.empty_army() : Material.Army}:
   match piece s:
-    case Queen{} M.Army{+q, +r, +b, +n, +p}:
-      Equal.cong(M.Side, M.Side, remove(C.Queen{}), M.add(C.Queen{}, M.Army{q, r, b, n, p}), army(Queen{}), eq)
-    case Bishop{} M.Army{+q, +r, +b, +n, +p}:
-      Equal.cong(M.Side, M.Side, remove(C.Bishop{}), M.add(C.Bishop{}, M.Army{q, r, b, n, p}), army(Bishop{}), eq)
-    case Knight{} M.Army{+q, +r, +b, +n, +p}:
-      Equal.cong(M.Side, M.Side, remove(C.Knight{}), M.add(C.Knight{}, M.Army{q, r, b, n, p}), army(Knight{}), eq)
+    case Queen{} Material.Army{+p, +n, +b, +r, +q}:
+      Equal.cong(Material.Army, Material.Army, remove(C.Queen{}), Material.add(C.Queen{}, Material.Army{p, n, b, r, q}), army(Queen{}), eq)
+    case Bishop{} Material.Army{+p, +n, +b, +r, +q}:
+      Equal.cong(Material.Army, Material.Army, remove(C.Bishop{}), Material.add(C.Bishop{}, Material.Army{p, n, b, r, q}), army(Bishop{}), eq)
+    case Knight{} Material.Army{+p, +n, +b, +r, +q}:
+      Equal.cong(Material.Army, Material.Army, remove(C.Knight{}), Material.add(C.Knight{}, Material.Army{p, n, b, r, q}), army(Knight{}), eq)
 
-def counted(+k: C.KindOfMan, +s: M.Side, +goal: M.Side, eq: {s == goal : M.Side}, has: B.Positive(B.count_kind(k, s))) ->
+def counted(+k: C.KindOfMan, +s: Material.Army, +goal: Material.Army, eq: {s == goal : Material.Army}, has: B.Positive(B.count_kind(k, s))) ->
     B.Positive(B.count_kind(k, goal)):
   %eq : B.Positive(B.count_kind(k, _))
   has
 
-def bare_sides(+board: C.Board, +owner: Bool, strong: {M.army(board, owner) == B.empty_army() : M.Side},
-               weak: {M.army(board, Bool.not(owner)) == B.empty_army() : M.Side}) -> B.Bare(board):
+def bare_sides(+board: C.Board, +owner: Bool, strong: {Material.army(board, owner) == B.empty_army() : Material.Army},
+               weak: {Material.army(board, Bool.not(owner)) == B.empty_army() : Material.Army}) -> B.Bare(board):
   match owner:
     case True{}: B.from_counts(board, strong, weak)
     case False{}: B.from_counts(board, weak, strong)
@@ -70,14 +71,14 @@ def NonKing(k: C.KindOfMan) -> Type:
     case C.King{}: Empty
     case _: Unit
 
-def add_positive(+k: C.KindOfMan, +s: M.Side, nonking: NonKing(k)) -> B.Positive(B.count_kind(k, M.add(k, s))):
+def add_positive(+k: C.KindOfMan, +s: Material.Army, nonking: NonKing(k)) -> B.Positive(B.count_kind(k, Material.add(k, s))):
   match k s:
     case C.King{} _: nonking
-    case C.Queen{} M.Army{_, _, _, _, _}: Unit{}
-    case C.Rook{} M.Army{_, _, _, _, _}: Unit{}
-    case C.Bishop{} M.Army{_, _, _, _, _}: Unit{}
-    case C.Knight{} M.Army{_, _, _, _, _}: Unit{}
-    case C.Pawn{} M.Army{_, _, _, _, _}: Unit{}
+    case C.Queen{} Material.Army{_, _, _, _, _}: Unit{}
+    case C.Rook{} Material.Army{_, _, _, _, _}: Unit{}
+    case C.Bishop{} Material.Army{_, _, _, _, _}: Unit{}
+    case C.Knight{} Material.Army{_, _, _, _, _}: Unit{}
+    case C.Pawn{} Material.Army{_, _, _, _, _}: Unit{}
 
 # A positive count in a singleton army identifies the man on the square.
 def identify(+piece: Extra, +k: C.KindOfMan, has: B.Positive(B.count_kind(k, army(piece)))) -> {k == kind(piece) : C.KindOfMan}:
@@ -108,20 +109,20 @@ def place_extra(+piece: Extra, +owner: Bool, +rest: C.Board, bare: B.Bare(rest))
     case Knight{}: ({==}, bare)
 
 def strong_extra(+k: C.KindOfMan, +piece: Extra, +rest: C.Board, +owner: Bool, nonking: NonKing(k),
-                 +strong: {M.add(k, M.army(rest, owner)) == army(piece) : M.Side},
-                 weak: {M.army(rest, Bool.not(owner)) == B.empty_army() : M.Side}) ->
+                 +strong: {Material.add(k, Material.army(rest, owner)) == army(piece) : Material.Army},
+                 weak: {Material.army(rest, Bool.not(owner)) == B.empty_army() : Material.Army}) ->
     OneExtra(C.Man{owner, k} <> rest, owner):
-  +s = M.army(rest, owner)
-  +same = identify(piece, k, counted(k, M.add(k, s), army(piece), strong, add_positive(k, s, nonking)))
-  counts = Equal.trans(M.Side, M.add(kind(piece), s), M.add(k, s), army(piece),
-             Equal.cong(C.KindOfMan, M.Side, j => M.add(j, s), kind(piece), k, Equal.sym(C.KindOfMan, k, kind(piece), same)), strong)
+  +s = Material.army(rest, owner)
+  +same = identify(piece, k, counted(k, Material.add(k, s), army(piece), strong, add_positive(k, s, nonking)))
+  counts = Equal.trans(Material.Army, Material.add(kind(piece), s), Material.add(k, s), army(piece),
+             Equal.cong(C.KindOfMan, Material.Army, j => Material.add(j, s), kind(piece), k, Equal.sym(C.KindOfMan, k, kind(piece), same)), strong)
   %Equal.sym(C.KindOfMan, k, kind(piece), same) : OneExtra(C.Man{owner, _} <> rest, owner)
   place_extra(piece, owner, rest, bare_sides(rest, owner, before_extra(piece, s, counts), weak))
 
 def strong_piece(+k: C.KindOfMan, +piece: Extra, +rest: C.Board, +owner: Bool,
-                 strong: {M.add(k, M.army(rest, owner)) == army(piece) : M.Side},
-                 weak: {M.army(rest, Bool.not(owner)) == B.empty_army() : M.Side},
-                 recurse: {M.army(rest, owner) == army(piece) : M.Side} -> OneExtra(rest, owner)) ->
+                 strong: {Material.add(k, Material.army(rest, owner)) == army(piece) : Material.Army},
+                 weak: {Material.army(rest, Bool.not(owner)) == B.empty_army() : Material.Army},
+                 recurse: {Material.army(rest, owner) == army(piece) : Material.Army} -> OneExtra(rest, owner)) ->
     OneExtra(C.Man{owner, k} <> rest, owner):
   match k:
     case C.King{}: recurse(strong)
@@ -132,23 +133,23 @@ def strong_piece(+k: C.KindOfMan, +piece: Extra, +rest: C.Board, +owner: Bool,
     case C.Pawn{}: strong_extra(k, piece, rest, owner, Unit{}, strong, weak)
 
 def weak_piece(+rest: C.Board, +owner: Bool, +color: Bool, +k: C.KindOfMan,
-               weak: {M.add(k, M.army(rest, color)) == B.empty_army() : M.Side},
-               recurse: {M.army(rest, color) == B.empty_army() : M.Side} -> OneExtra(rest, owner)) ->
+               weak: {Material.add(k, Material.army(rest, color)) == B.empty_army() : Material.Army},
+               recurse: {Material.army(rest, color) == B.empty_army() : Material.Army} -> OneExtra(rest, owner)) ->
     OneExtra(C.Man{color, k} <> rest, owner):
-  B.unpack(B.BareKind(k), {M.army(rest, color) == B.empty_army() : M.Side}, OneExtra(C.Man{color, k} <> rest, owner),
-    B.undo_add(k, M.army(rest, color), weak), king => tail =>
+  B.unpack(B.BareKind(k), {Material.army(rest, color) == B.empty_army() : Material.Army}, OneExtra(C.Man{color, k} <> rest, owner),
+    B.undo_add(k, Material.army(rest, color), weak), king => tail =>
       %Equal.sym(C.KindOfMan, k, C.King{}, B.king_id(k, king)) : OneExtra(C.Man{color, _} <> rest, owner)
       recurse(tail))
 
 def from_armies(+board: C.Board, +piece: Extra, +owner: Bool,
-                strong: {M.army(board, owner) == army(piece) : M.Side},
-                +weak: {M.army(board, Bool.not(owner)) == B.empty_army() : M.Side}) -> OneExtra(board, owner):
+                strong: {Material.army(board, owner) == army(piece) : Material.Army},
+                +weak: {Material.army(board, Bool.not(owner)) == B.empty_army() : Material.Army}) -> OneExtra(board, owner):
   match board:
     case Nil{}:
       match piece:
-        case Queen{}: B.impossible_army(C.Queen{}, army(Queen{}), Equal.sym(M.Side, B.empty_army(), army(Queen{}), strong), Unit{})
-        case Bishop{}: B.impossible_army(C.Bishop{}, army(Bishop{}), Equal.sym(M.Side, B.empty_army(), army(Bishop{}), strong), Unit{})
-        case Knight{}: B.impossible_army(C.Knight{}, army(Knight{}), Equal.sym(M.Side, B.empty_army(), army(Knight{}), strong), Unit{})
+        case Queen{}: B.impossible_army(C.Queen{}, army(Queen{}), Equal.sym(Material.Army, B.empty_army(), army(Queen{}), strong), Unit{})
+        case Bishop{}: B.impossible_army(C.Bishop{}, army(Bishop{}), Equal.sym(Material.Army, B.empty_army(), army(Bishop{}), strong), Unit{})
+        case Knight{}: B.impossible_army(C.Knight{}, army(Knight{}), Equal.sym(Material.Army, B.empty_army(), army(Knight{}), strong), Unit{})
     case C.Vacant{} <> +rest: from_armies(rest, piece, owner, strong, weak)
     case C.Man{True{}, +k} <> +rest:
       match owner:
@@ -164,13 +165,13 @@ def Sides(+board: C.Board) -> Data:
 
 def Armies(+piece: Extra, c: M.Class) -> Type:
   match c:
-    case M.Versus{a, b}: {a == army(piece) : M.Side} & {b == B.empty_army() : M.Side}
+    case M.Versus{a, b}: {a == army(piece) : Material.Army} & {b == B.empty_army() : Material.Army}
 
 def classified(+piece: Extra, +c: M.Class, e: {material(piece) == c : M.Class}) -> Armies(piece, c):
   %e : Armies(piece, _)
   ({==}, {==})
 
-def unorient(+piece: Extra, +board: C.Board, +swap: Bool, pair: Armies(piece, M.orient(swap, M.army(board, True{}), M.army(board, False{})))) -> Sides(board):
+def unorient(+piece: Extra, +board: C.Board, +swap: Bool, pair: Armies(piece, M.orient(swap, Material.army(board, True{}), Material.army(board, False{})))) -> Sides(board):
   match swap:
     case False{}:
       (q, k) = pair
@@ -180,7 +181,7 @@ def unorient(+piece: Extra, +board: C.Board, +swap: Bool, pair: Armies(piece, M.
       (False{}, from_armies(board, piece, False{}, q, k))
 
 def from_class(+piece: Extra, +board: C.Board, e: {M.class_of(board) == material(piece) : M.Class}) -> Sides(board):
-  unorient(piece, board, Cmp.is_lt(M.order(M.army(board, True{}), M.army(board, False{}))),
+  unorient(piece, board, Cmp.is_lt(M.order(Material.army(board, True{}), Material.army(board, False{}))),
     classified(piece, M.class_of(board), Equal.sym(M.Class, M.class_of(board), material(piece), e)))
 
 def allowed(owner: Bool, cell: C.Cell) -> Data:

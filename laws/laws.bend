@@ -85,9 +85,21 @@ law stalemate_draw:
   for stalemate: {Bool.not(in_check(p)) && no_moves(moves(p)) == True{} : Bool}
   {value(p) == Draw{} : WDL}
 
-def material_of(p: Chess.Position) -> Material.Class:
+type TableKind is Data:
+  TableKind{has_castling_rights: Bool, white: Material.Army, black: Material.Army}
+
+def has_castling_rights(p: Chess.Position) -> Bool:
   match p:
-    case Chess.Pos{board, _, _, _, _}: Material.armies(board)
+    case Chess.Pos{_, _, rights, _, _}: U32.is_ne(U32.and(rights, 15), 0)
+
+def table_kind(+p: Chess.Position) -> TableKind:
+  +board = Chess.board(p)
+  white black = Material.army(board, True{}) Material.army(board, False{})
+  TableKind{has_castling_rights(p), white, black}
+
+def supported(kind: TableKind) -> Bool:
+  match kind:
+    case TableKind{_, white, black}: Material.supported_size(Material.piece_count(white, black))
 
 def admissible(p: Chess.Position) -> Bool:
   match p:
@@ -95,7 +107,7 @@ def admissible(p: Chess.Position) -> Bool:
 
 # Both kings count. Castling rights, en passant and the clock carry into play.
 def Covered(+p: Chess.Position) -> Type:
-  {Material.supported(material_of(p)) == True{} : Bool} &
+  {supported(table_kind(p)) == True{} : Bool} &
   {admissible(p) == True{} : Bool}
 
 law optimal_play:
@@ -108,43 +120,23 @@ law optimal_play:
 law Table:
   Data
 
-type TableKind is Data:
-  WithoutCastling{}
-  WithCastling{}
-
-def castling_kind(p: Chess.Position) -> TableKind:
-  match p:
-    case Chess.Pos{_, _, rights, _, _}:
-      Bool.pick(TableKind, U32.is_eq(U32.and(rights, 15), 0), WithoutCastling{}, WithCastling{})
-
-def same_kind(a: TableKind, b: TableKind) -> Bool:
-  match a b:
-    case WithoutCastling{} WithoutCastling{}: True{}
-    case WithCastling{} WithCastling{}: True{}
-    case _ _: False{}
-
-law generate_table:
-  for material: Material.Class
+law generate:
   for kind: TableKind
   Table
-
-law generate:
-  for material: Material.Class
-  Table
-
-law ordinary_table:
-  for +material: Material.Class
-  {generate(material) == generate_table(material, WithoutCastling{}) : Table}
 
 law probe:
   for t: Table
   for p: Chess.Position
   Maybe<WDL>
 
-# En passant is part of the position in either table kind.
+# The full position, including en passant, determines the WDL within its table.
 law tablebase_correct:
   for +p: Chess.Position
-  for +kind: TableKind
   for domain: Covered(p)
-  {probe(generate_table(material_of(p), kind), p) ==
-    Bool.pick(Maybe<WDL>, same_kind(kind, castling_kind(p)), Some{value(p)}, None{}) : Maybe<WDL>}
+  {probe(generate(table_kind(p)), p) == Some{value(p)} : Maybe<WDL>}
+
+law wrong_castling:
+  for +p: Chess.Position
+  for white: Material.Army
+  for black: Material.Army
+  {probe(generate(TableKind{Bool.not(has_castling_rights(p)), white, black}), p) == None{} : Maybe<WDL>}

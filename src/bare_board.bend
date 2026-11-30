@@ -1,9 +1,10 @@
 import Base
 import ../laws/move_rules.bend as C
-import ../laws/material.bend as M
+import ../laws/material.bend as Material
+import ./material_class.bend as M
 import ./king_safety.bend as K
 
-def empty_army() -> M.Side: M.Army{0n, 0n, 0n, 0n, 0n}
+def empty_army() -> Material.Army: Material.Army{0n, 0n, 0n, 0n, 0n}
 def material() -> M.Class: M.Versus{empty_army(), empty_army()}
 
 def BareKind(k: C.KindOfMan) -> Data:
@@ -21,13 +22,13 @@ def Bare(+board: C.Board) -> Data:
     case Nil{}: Unit
     case h <> t: Sigma<&2, &2, BareCell(h), _ => Bare(t)>
 
-def count_kind(k: C.KindOfMan, s: M.Side) -> Nat:
+def count_kind(k: C.KindOfMan, s: Material.Army) -> Nat:
   match k s:
-    case C.Queen{} M.Army{q, r, b, n, p}: q
-    case C.Rook{} M.Army{q, r, b, n, p}: r
-    case C.Bishop{} M.Army{q, r, b, n, p}: b
-    case C.Knight{} M.Army{q, r, b, n, p}: n
-    case C.Pawn{} M.Army{q, r, b, n, p}: p
+    case C.Queen{} Material.Army{p, n, b, r, q}: q
+    case C.Rook{} Material.Army{p, n, b, r, q}: r
+    case C.Bishop{} Material.Army{p, n, b, r, q}: b
+    case C.Knight{} Material.Army{p, n, b, r, q}: n
+    case C.Pawn{} Material.Army{p, n, b, r, q}: p
     case C.King{} _: 0n
 
 def Positive(n: Nat) -> Type:
@@ -35,53 +36,53 @@ def Positive(n: Nat) -> Type:
     case 0n: Empty
     case 1n+_: Unit
 
-def impossible_army(+k: C.KindOfMan, +s: M.Side, eq: {s == empty_army() : M.Side}, has: Positive(count_kind(k, s))) ->
+def impossible_army(+k: C.KindOfMan, +s: Material.Army, eq: {s == empty_army() : Material.Army}, has: Positive(count_kind(k, s))) ->
     Positive(count_kind(k, empty_army())):
   %eq : Positive(count_kind(k, _))
   has
 
-def undo_add(+k: C.KindOfMan, +s: M.Side, eq: {M.add(k, s) == empty_army() : M.Side}) ->
-    BareKind(k) & {s == empty_army() : M.Side}:
+def undo_add(+k: C.KindOfMan, +s: Material.Army, eq: {Material.add(k, s) == empty_army() : Material.Army}) ->
+    BareKind(k) & {s == empty_army() : Material.Army}:
   match k s:
-    case C.King{} M.Army{q, r, b, n, p}: (Unit{}, eq)
-    case C.Queen{} M.Army{+q, +r, +b, +n, +p}:
-      bad = impossible_army(C.Queen{}, M.add(C.Queen{}, M.Army{q, r, b, n, p}), eq, Unit{})
-      Empty.absurd(BareKind(C.Queen{}) & {M.Army{q, r, b, n, p} == empty_army() : M.Side}, bad)
-    case C.Rook{} M.Army{+q, +r, +b, +n, +p}:
-      bad = impossible_army(C.Rook{}, M.add(C.Rook{}, M.Army{q, r, b, n, p}), eq, Unit{})
-      Empty.absurd(BareKind(C.Rook{}) & {M.Army{q, r, b, n, p} == empty_army() : M.Side}, bad)
-    case C.Bishop{} M.Army{+q, +r, +b, +n, +p}:
-      bad = impossible_army(C.Bishop{}, M.add(C.Bishop{}, M.Army{q, r, b, n, p}), eq, Unit{})
-      Empty.absurd(BareKind(C.Bishop{}) & {M.Army{q, r, b, n, p} == empty_army() : M.Side}, bad)
-    case C.Knight{} M.Army{+q, +r, +b, +n, +p}:
-      bad = impossible_army(C.Knight{}, M.add(C.Knight{}, M.Army{q, r, b, n, p}), eq, Unit{})
-      Empty.absurd(BareKind(C.Knight{}) & {M.Army{q, r, b, n, p} == empty_army() : M.Side}, bad)
-    case C.Pawn{} M.Army{+q, +r, +b, +n, +p}:
-      bad = impossible_army(C.Pawn{}, M.add(C.Pawn{}, M.Army{q, r, b, n, p}), eq, Unit{})
-      Empty.absurd(BareKind(C.Pawn{}) & {M.Army{q, r, b, n, p} == empty_army() : M.Side}, bad)
+    case C.King{} Material.Army{p, n, b, r, q}: (Unit{}, eq)
+    case C.Queen{} Material.Army{+p, +n, +b, +r, +q}:
+      bad = impossible_army(C.Queen{}, Material.add(C.Queen{}, Material.Army{p, n, b, r, q}), eq, Unit{})
+      Empty.absurd(BareKind(C.Queen{}) & {Material.Army{p, n, b, r, q} == empty_army() : Material.Army}, bad)
+    case C.Rook{} Material.Army{+p, +n, +b, +r, +q}:
+      bad = impossible_army(C.Rook{}, Material.add(C.Rook{}, Material.Army{p, n, b, r, q}), eq, Unit{})
+      Empty.absurd(BareKind(C.Rook{}) & {Material.Army{p, n, b, r, q} == empty_army() : Material.Army}, bad)
+    case C.Bishop{} Material.Army{+p, +n, +b, +r, +q}:
+      bad = impossible_army(C.Bishop{}, Material.add(C.Bishop{}, Material.Army{p, n, b, r, q}), eq, Unit{})
+      Empty.absurd(BareKind(C.Bishop{}) & {Material.Army{p, n, b, r, q} == empty_army() : Material.Army}, bad)
+    case C.Knight{} Material.Army{+p, +n, +b, +r, +q}:
+      bad = impossible_army(C.Knight{}, Material.add(C.Knight{}, Material.Army{p, n, b, r, q}), eq, Unit{})
+      Empty.absurd(BareKind(C.Knight{}) & {Material.Army{p, n, b, r, q} == empty_army() : Material.Army}, bad)
+    case C.Pawn{} Material.Army{+p, +n, +b, +r, +q}:
+      bad = impossible_army(C.Pawn{}, Material.add(C.Pawn{}, Material.Army{p, n, b, r, q}), eq, Unit{})
+      Empty.absurd(BareKind(C.Pawn{}) & {Material.Army{p, n, b, r, q} == empty_army() : Material.Army}, bad)
 
 def unpack(-A: Type, -B: Type, -R: Type, pair: A & B, use: A -> B -> R) -> R:
   match pair:
     case (a, b): use(a, b)
 
-def from_counts(+board: C.Board, w: {M.army(board, True{}) == empty_army() : M.Side},
-                b: {M.army(board, False{}) == empty_army() : M.Side}) -> Bare(board):
+def from_counts(+board: C.Board, w: {Material.army(board, True{}) == empty_army() : Material.Army},
+                b: {Material.army(board, False{}) == empty_army() : Material.Army}) -> Bare(board):
   match board:
     case Nil{}: Unit{}
     case C.Vacant{} <> +rest: (Unit{}, from_counts(rest, w, b))
     case C.Man{True{}, +k} <> +rest:
-      unpack(BareKind(k), {M.army(rest, True{}) == empty_army() : M.Side}, Bare(C.Man{True{}, k} <> rest),
-        undo_add(k, M.army(rest, True{}), w), head => tail => (head, from_counts(rest, tail, b)))
+      unpack(BareKind(k), {Material.army(rest, True{}) == empty_army() : Material.Army}, Bare(C.Man{True{}, k} <> rest),
+        undo_add(k, Material.army(rest, True{}), w), head => tail => (head, from_counts(rest, tail, b)))
     case C.Man{False{}, +k} <> +rest:
-      unpack(BareKind(k), {M.army(rest, False{}) == empty_army() : M.Side}, Bare(C.Man{False{}, k} <> rest),
-        undo_add(k, M.army(rest, False{}), b), head => tail => (head, from_counts(rest, w, tail)))
+      unpack(BareKind(k), {Material.army(rest, False{}) == empty_army() : Material.Army}, Bare(C.Man{False{}, k} <> rest),
+        undo_add(k, Material.army(rest, False{}), b), head => tail => (head, from_counts(rest, w, tail)))
 
 def army_pair(c: M.Class) -> Type:
   match c:
-    case M.Versus{a, b}: {a == empty_army() : M.Side} & {b == empty_army() : M.Side}
+    case M.Versus{a, b}: {a == empty_army() : Material.Army} & {b == empty_army() : Material.Army}
 
-def unorient(+swap: Bool, +w: M.Side, +b: M.Side, proof: army_pair(M.orient(swap, w, b))) ->
-    {w == empty_army() : M.Side} & {b == empty_army() : M.Side}:
+def unorient(+swap: Bool, +w: Material.Army, +b: Material.Army, proof: army_pair(M.orient(swap, w, b))) ->
+    {w == empty_army() : Material.Army} & {b == empty_army() : Material.Army}:
   match swap:
     case False{}: proof
     case True{}:
@@ -93,11 +94,11 @@ def class_empty(+c: M.Class, eq: {material() == c : M.Class}) -> army_pair(c):
   ({==}, {==})
 
 def from_class(+board: C.Board, eq: {M.class_of(board) == material() : M.Class}) -> Bare(board):
-  +w = M.army(board, True{})
-  +b = M.army(board, False{})
+  +w = Material.army(board, True{})
+  +b = Material.army(board, False{})
   ordered = Equal.sym(M.Class, M.class_of(board), material(), eq)
   pair = class_empty(M.class_of(board), ordered)
-  unpack({w == empty_army() : M.Side}, {b == empty_army() : M.Side}, Bare(board),
+  unpack({w == empty_army() : Material.Army}, {b == empty_army() : Material.Army}, Bare(board),
          unorient(Cmp.is_lt(M.order(w, b)), w, b, pair), wp => bp => from_counts(board, wp, bp))
 
 def lookup(+board: C.Board, +i: Nat, bare: Bare(board)) -> BareCell(C.get_cell(List.get(&2, C.Cell, board, i))):

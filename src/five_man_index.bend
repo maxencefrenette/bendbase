@@ -1,6 +1,7 @@
 import Base
 import ./table_address.bend as Addr
-import ../laws/material.bend as M
+import ../laws/material.bend as Material
+import ./material_class.bend as M
 import ../laws/move_rules.bend as C
 import ./four_man_material.bend as A
 import ./four_man_index.bend as FourMan
@@ -33,9 +34,9 @@ def group(n: Nat, w: Bool, x: A.Piece, tail: Groups) -> Groups:
       radix = Nat.pow(2n, bit_length(48n, Nat.sub(choices, 1n)))
       Group{w, x, 1n+j, radix, choices} <> tail
 
-def army(s: M.Side, +w: Bool, tail: Groups) -> Groups:
+def army(s: Material.Army, +w: Bool, tail: Groups) -> Groups:
   match s:
-    case M.Army{q, r, b, n, _}:
+    case Material.Army{_, n, b, r, q}:
       group(q, w, A.Queen{}, group(r, w, A.Rook{}, group(b, w, A.Bishop{}, group(n, w, A.Knight{}, tail))))
 
 def groups(c: M.Class, +first_white: Bool) -> Groups:
@@ -276,4 +277,4 @@ def slice_id(+xs: List<&2, U32>) -> Slice:
     case x <> y <> z <> w <> Nil{}: Quad{quad_id(x, y, z, w)}
     case +other:
       +n = List.length(&2, U32, other)
-      ranked_slice(M.supported_size(2n+n), n, other)
+      ranked_slice(Material.supported_size(2n+n), n, other)

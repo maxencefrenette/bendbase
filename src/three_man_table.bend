@@ -1,5 +1,6 @@
 import Base
-import ../laws/material.bend as M
+import ../laws/material.bend as Material
+import ./material_class.bend as M
 import ../laws/move_rules.bend as C
 import ../laws/laws.bend as L
 import ./three_man_value.bend as V
@@ -18,11 +19,11 @@ def member_on(+piece: A.Piece, valid: @+board:C.Board -> Bool -> Bool, +board: C
   %Equal.sym(Bool, A.same(A.single_material(piece), A.single_material(piece)), True{}, A.reflexive(A.single_material(piece))) : {_ && valid(board, w) == True{} : Bool}
   admitted
 
-def member(+piece: A.Piece, +p: C.Position, root: A.Playable(A.single_material(piece), p)) -> {belongs(piece, M.admissible, p) == True{} : Bool}:
+def member(+piece: A.Piece, +p: C.Position, root: A.Playable(A.single_material(piece), p)) -> {belongs(piece, Material.admissible, p) == True{} : Bool}:
   match p:
     case C.Pos{+board, +w, +rights, +ep, +h}:
       (material, admitted) = root
-      member_on(piece, M.admissible, board, w, rights, ep, h, material, admitted)
+      member_on(piece, Material.admissible, board, w, rights, ep, h, material, admitted)
 
 def score(table: T.Table, h: Nat, +p: C.Position) -> L.WDL:
   match h:
@@ -35,7 +36,7 @@ def answer(inside: Bool, table: T.Table, +p: C.Position) -> Maybe<L.WDL>:
     case True{}: Some{score(table, C.clock(p), p)}
 
 def probe(+piece: A.Piece, table: T.Table, +p: C.Position) -> Maybe<L.WDL>:
-  answer(belongs(piece, M.admissible, p), table, p)
+  answer(belongs(piece, Material.admissible, p), table, p)
 
 def score_correct(+h: Nat, +table: T.Table, +p: C.Position, clock: {C.clock(p) == h : Nat}, valid: T.Valid(100n, 0n, table)) ->
     {score(table, h, p) == V.value(p) : L.WDL}:
@@ -48,7 +49,7 @@ def score_correct(+h: Nat, +table: T.Table, +p: C.Position, clock: {C.clock(p) =
 
 def valid_probe(+piece: A.Piece, +table: T.Table, +p: C.Position, valid: T.Valid(100n, 0n, table), root: A.Playable(A.single_material(piece), p)) ->
     {probe(piece, table, p) == Some{V.value(p)} : Maybe<L.WDL>}:
-  %Equal.sym(Bool, belongs(piece, M.admissible, p), True{}, member(piece, p, root)) : {answer(_, table, p) == Some{V.value(p)} : Maybe<L.WDL>}
+  %Equal.sym(Bool, belongs(piece, Material.admissible, p), True{}, member(piece, p, root)) : {answer(_, table, p) == Some{V.value(p)} : Maybe<L.WDL>}
   Equal.cong(L.WDL, Maybe<L.WDL>, v => Some{v}, score(table, C.clock(p), p), V.value(p),
     score_correct(C.clock(p), table, p, {==}, valid))
 

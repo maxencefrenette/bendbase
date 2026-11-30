@@ -1,5 +1,6 @@
 import Base
-import ../laws/material.bend as M
+import ../laws/material.bend as Material
+import ./material_class.bend as M
 import ../laws/move_rules.bend as C
 
 # A pawn weighs three so a bound of two simultaneously excludes pawns and
@@ -81,54 +82,54 @@ def swap(+a: Nat, +b: Nat, +c: Nat) -> {Nat.add(a, Nat.add(b, c)) == Nat.add(b, 
   %Equal.sym(Nat, Nat.add(a, b), Nat.add(b, a), commute(a, b)) : {Nat.add(_, c) == Nat.add(b, Nat.add(a, c)) : Nat}
   assoc(b, a, c)
 
-def side(s: M.Side) -> Nat:
+def side(s: Material.Army) -> Nat:
   match s:
-    case M.Army{q, r, b, n, p}: (q + r + b + n + Nat.mul(p, 3n) : Nat)
+    case Material.Army{p, n, b, r, q}: (q + r + b + n + Nat.mul(p, 3n) : Nat)
 
-def raised(+k: C.KindOfMan, +s: M.Side) -> {side(M.add(k, s)) == Nat.add(kind(k), side(s)) : Nat}:
+def raised(+k: C.KindOfMan, +s: Material.Army) -> {side(Material.add(k, s)) == Nat.add(kind(k), side(s)) : Nat}:
   match k s:
     case C.King{} _: {==}
-    case C.Queen{} M.Army{_, _, _, _, _}: {==}
-    case C.Rook{} M.Army{+q, +r, +b, +n, +p}:
+    case C.Queen{} Material.Army{_, _, _, _, _}: {==}
+    case C.Rook{} Material.Army{+p, +n, +b, +r, +q}:
       Equal.cong(Nat, Nat, x => (x + b + n + Nat.mul(p, 3n) : Nat), Nat.add(q, 1n+r), 1n+Nat.add(q, r), succ_right(q, r))
-    case C.Bishop{} M.Army{+q, +r, +b, +n, +p}:
+    case C.Bishop{} Material.Army{+p, +n, +b, +r, +q}:
       +qr = Nat.add(q, r)
       Equal.cong(Nat, Nat, x => (x + n + Nat.mul(p, 3n) : Nat), Nat.add(qr, 1n+b), 1n+Nat.add(qr, b), succ_right(qr, b))
-    case C.Knight{} M.Army{+q, +r, +b, +n, +p}:
+    case C.Knight{} Material.Army{+p, +n, +b, +r, +q}:
       +qrb = (q + r + b : Nat)
       Equal.cong(Nat, Nat, x => Nat.add(x, Nat.mul(p, 3n)), Nat.add(qrb, 1n+n), 1n+Nat.add(qrb, n), succ_right(qrb, n))
-    case C.Pawn{} M.Army{+q, +r, +b, +n, +p}: swap((q + r + b + n : Nat), 3n, Nat.mul(p, 3n))
+    case C.Pawn{} Material.Army{+p, +n, +b, +r, +q}: swap((q + r + b + n : Nat), 3n, Nat.mul(p, 3n))
 
 def total(c: M.Class) -> Nat:
   match c:
     case M.Versus{a, b}: Nat.add(side(a), side(b))
 
-def counts(+b: C.Board) -> {board(b) == Nat.add(side(M.army(b, True{})), side(M.army(b, False{}))) : Nat}:
+def counts(+b: C.Board) -> {board(b) == Nat.add(side(Material.army(b, True{})), side(Material.army(b, False{}))) : Nat}:
   match b:
     case Nil{}: {==}
     case C.Vacant{} <> +t: counts(t)
     case C.Man{True{}, +k} <> +t:
-      +w = M.army(t, True{})
-      +v = M.army(t, False{})
-      %Equal.sym(Nat, side(M.add(k, w)), Nat.add(kind(k), side(w)), raised(k, w)) : {Nat.add(kind(k), board(t)) == Nat.add(_, side(v)) : Nat}
+      +w = Material.army(t, True{})
+      +v = Material.army(t, False{})
+      %Equal.sym(Nat, side(Material.add(k, w)), Nat.add(kind(k), side(w)), raised(k, w)) : {Nat.add(kind(k), board(t)) == Nat.add(_, side(v)) : Nat}
       %Equal.sym(Nat, Nat.add(Nat.add(kind(k), side(w)), side(v)), Nat.add(kind(k), Nat.add(side(w), side(v))), assoc(kind(k), side(w), side(v))) : {Nat.add(kind(k), board(t)) == _ : Nat}
       Equal.cong(Nat, Nat, x => Nat.add(kind(k), x), board(t), Nat.add(side(w), side(v)), counts(t))
     case C.Man{False{}, +k} <> +t:
-      +w = M.army(t, True{})
-      +v = M.army(t, False{})
-      %Equal.sym(Nat, side(M.add(k, v)), Nat.add(kind(k), side(v)), raised(k, v)) : {Nat.add(kind(k), board(t)) == Nat.add(side(w), _) : Nat}
+      +w = Material.army(t, True{})
+      +v = Material.army(t, False{})
+      %Equal.sym(Nat, side(Material.add(k, v)), Nat.add(kind(k), side(v)), raised(k, v)) : {Nat.add(kind(k), board(t)) == Nat.add(side(w), _) : Nat}
       %swap(kind(k), side(w), side(v)) : {Nat.add(kind(k), board(t)) == _ : Nat}
       Equal.cong(Nat, Nat, x => Nat.add(kind(k), x), board(t), Nat.add(side(w), side(v)), counts(t))
 
-def oriented(+reverse: Bool, +a: M.Side, +b: M.Side) ->
+def oriented(+reverse: Bool, +a: Material.Army, +b: Material.Army) ->
     {Nat.add(side(a), side(b)) == total(M.orient(reverse, a, b)) : Nat}:
   match reverse:
     case False{}: {==}
     case True{}: commute(side(a), side(b))
 
 def classified(+b: C.Board, +c: M.Class, eq: {M.class_of(b) == c : M.Class}) -> {board(b) == total(c) : Nat}:
-  +w = M.army(b, True{})
-  +v = M.army(b, False{})
+  +w = Material.army(b, True{})
+  +v = Material.army(b, False{})
   %eq : {board(b) == total(_) : Nat}
   Equal.trans(Nat, board(b), Nat.add(side(w), side(v)), total(M.class_of(b)), counts(b), oriented(Cmp.is_lt(M.order(w, v)), w, v))
 

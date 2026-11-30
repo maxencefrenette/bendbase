@@ -1,5 +1,6 @@
 import Base
-import ../laws/material.bend as M
+import ../laws/material.bend as Material
+import ./material_class.bend as M
 import ./four_man_material.bend as A
 import ./bare_board.bend as B
 import ./material_weight.bend as W
@@ -15,22 +16,22 @@ type Removal is Data:
 
 def remove(c: M.Class) -> Removal:
   match c:
-    case M.Versus{M.Army{1n+q, r, b, n, p}, other}: Take{True{}, A.Officer{A.Queen{}}, M.Versus{M.Army{q, r, b, n, p}, other}}
-    case M.Versus{M.Army{0n, 1n+r, b, n, p}, other}: Take{True{}, A.Officer{A.Rook{}}, M.Versus{M.Army{0n, r, b, n, p}, other}}
-    case M.Versus{M.Army{0n, 0n, 1n+b, n, p}, other}: Take{True{}, A.Officer{A.Bishop{}}, M.Versus{M.Army{0n, 0n, b, n, p}, other}}
-    case M.Versus{M.Army{0n, 0n, 0n, 1n+n, p}, other}: Take{True{}, A.Officer{A.Knight{}}, M.Versus{M.Army{0n, 0n, 0n, n, p}, other}}
-    case M.Versus{M.Army{0n, 0n, 0n, 0n, 1n+p}, other}: Take{True{}, A.Pawn{}, M.Versus{M.Army{0n, 0n, 0n, 0n, p}, other}}
-    case M.Versus{M.Army{0n, 0n, 0n, 0n, 0n}, M.Army{1n+q, r, b, n, p}}: Take{False{}, A.Officer{A.Queen{}}, M.Versus{M.Army{0n, 0n, 0n, 0n, 0n}, M.Army{q, r, b, n, p}}}
-    case M.Versus{M.Army{0n, 0n, 0n, 0n, 0n}, M.Army{0n, 1n+r, b, n, p}}: Take{False{}, A.Officer{A.Rook{}}, M.Versus{M.Army{0n, 0n, 0n, 0n, 0n}, M.Army{0n, r, b, n, p}}}
-    case M.Versus{M.Army{0n, 0n, 0n, 0n, 0n}, M.Army{0n, 0n, 1n+b, n, p}}: Take{False{}, A.Officer{A.Bishop{}}, M.Versus{M.Army{0n, 0n, 0n, 0n, 0n}, M.Army{0n, 0n, b, n, p}}}
-    case M.Versus{M.Army{0n, 0n, 0n, 0n, 0n}, M.Army{0n, 0n, 0n, 1n+n, p}}: Take{False{}, A.Officer{A.Knight{}}, M.Versus{M.Army{0n, 0n, 0n, 0n, 0n}, M.Army{0n, 0n, 0n, n, p}}}
-    case M.Versus{M.Army{0n, 0n, 0n, 0n, 0n}, M.Army{0n, 0n, 0n, 0n, 1n+p}}: Take{False{}, A.Pawn{}, M.Versus{M.Army{0n, 0n, 0n, 0n, 0n}, M.Army{0n, 0n, 0n, 0n, p}}}
-    case M.Versus{M.Army{0n, 0n, 0n, 0n, 0n}, M.Army{0n, 0n, 0n, 0n, 0n}}: Empty{}
+    case M.Versus{Material.Army{p, n, b, r, 1n+q}, other}: Take{True{}, A.Officer{A.Queen{}}, M.Versus{Material.Army{p, n, b, r, q}, other}}
+    case M.Versus{Material.Army{p, n, b, 1n+r, 0n}, other}: Take{True{}, A.Officer{A.Rook{}}, M.Versus{Material.Army{p, n, b, r, 0n}, other}}
+    case M.Versus{Material.Army{p, n, 1n+b, 0n, 0n}, other}: Take{True{}, A.Officer{A.Bishop{}}, M.Versus{Material.Army{p, n, b, 0n, 0n}, other}}
+    case M.Versus{Material.Army{p, 1n+n, 0n, 0n, 0n}, other}: Take{True{}, A.Officer{A.Knight{}}, M.Versus{Material.Army{p, n, 0n, 0n, 0n}, other}}
+    case M.Versus{Material.Army{1n+p, 0n, 0n, 0n, 0n}, other}: Take{True{}, A.Pawn{}, M.Versus{Material.Army{p, 0n, 0n, 0n, 0n}, other}}
+    case M.Versus{Material.Army{0n, 0n, 0n, 0n, 0n}, Material.Army{p, n, b, r, 1n+q}}: Take{False{}, A.Officer{A.Queen{}}, M.Versus{Material.Army{0n, 0n, 0n, 0n, 0n}, Material.Army{p, n, b, r, q}}}
+    case M.Versus{Material.Army{0n, 0n, 0n, 0n, 0n}, Material.Army{p, n, b, 1n+r, 0n}}: Take{False{}, A.Officer{A.Rook{}}, M.Versus{Material.Army{0n, 0n, 0n, 0n, 0n}, Material.Army{p, n, b, r, 0n}}}
+    case M.Versus{Material.Army{0n, 0n, 0n, 0n, 0n}, Material.Army{p, n, 1n+b, 0n, 0n}}: Take{False{}, A.Officer{A.Bishop{}}, M.Versus{Material.Army{0n, 0n, 0n, 0n, 0n}, Material.Army{p, n, b, 0n, 0n}}}
+    case M.Versus{Material.Army{0n, 0n, 0n, 0n, 0n}, Material.Army{p, 1n+n, 0n, 0n, 0n}}: Take{False{}, A.Officer{A.Knight{}}, M.Versus{Material.Army{0n, 0n, 0n, 0n, 0n}, Material.Army{p, n, 0n, 0n, 0n}}}
+    case M.Versus{Material.Army{0n, 0n, 0n, 0n, 0n}, Material.Army{1n+p, 0n, 0n, 0n, 0n}}: Take{False{}, A.Pawn{}, M.Versus{Material.Army{0n, 0n, 0n, 0n, 0n}, Material.Army{p, 0n, 0n, 0n, 0n}}}
+    case M.Versus{Material.Army{0n, 0n, 0n, 0n, 0n}, Material.Army{0n, 0n, 0n, 0n, 0n}}: Empty{}
 
 def put(first: Bool, x: A.Partner, c: M.Class) -> M.Class:
   match first c:
-    case True{} M.Versus{a, b}: M.Versus{M.add(A.companion(x), a), b}
-    case False{} M.Versus{a, b}: M.Versus{a, M.add(A.companion(x), b)}
+    case True{} M.Versus{a, b}: M.Versus{Material.add(A.companion(x), a), b}
+    case False{} M.Versus{a, b}: M.Versus{a, Material.add(A.companion(x), b)}
 
 def restore(r: Removal) -> M.Class:
   match r:
@@ -39,17 +40,17 @@ def restore(r: Removal) -> M.Class:
 
 def restored(+c: M.Class) -> {restore(remove(c)) == c : M.Class}:
   match c:
-    case M.Versus{M.Army{1n+q, r, b, n, p}, other}: {==}
-    case M.Versus{M.Army{0n, 1n+r, b, n, p}, other}: {==}
-    case M.Versus{M.Army{0n, 0n, 1n+b, n, p}, other}: {==}
-    case M.Versus{M.Army{0n, 0n, 0n, 1n+n, p}, other}: {==}
-    case M.Versus{M.Army{0n, 0n, 0n, 0n, 1n+p}, other}: {==}
-    case M.Versus{M.Army{0n, 0n, 0n, 0n, 0n}, M.Army{1n+q, r, b, n, p}}: {==}
-    case M.Versus{M.Army{0n, 0n, 0n, 0n, 0n}, M.Army{0n, 1n+r, b, n, p}}: {==}
-    case M.Versus{M.Army{0n, 0n, 0n, 0n, 0n}, M.Army{0n, 0n, 1n+b, n, p}}: {==}
-    case M.Versus{M.Army{0n, 0n, 0n, 0n, 0n}, M.Army{0n, 0n, 0n, 1n+n, p}}: {==}
-    case M.Versus{M.Army{0n, 0n, 0n, 0n, 0n}, M.Army{0n, 0n, 0n, 0n, 1n+p}}: {==}
-    case M.Versus{M.Army{0n, 0n, 0n, 0n, 0n}, M.Army{0n, 0n, 0n, 0n, 0n}}: {==}
+    case M.Versus{Material.Army{p, n, b, r, 1n+q}, other}: {==}
+    case M.Versus{Material.Army{p, n, b, 1n+r, 0n}, other}: {==}
+    case M.Versus{Material.Army{p, n, 1n+b, 0n, 0n}, other}: {==}
+    case M.Versus{Material.Army{p, 1n+n, 0n, 0n, 0n}, other}: {==}
+    case M.Versus{Material.Army{1n+p, 0n, 0n, 0n, 0n}, other}: {==}
+    case M.Versus{Material.Army{0n, 0n, 0n, 0n, 0n}, Material.Army{p, n, b, r, 1n+q}}: {==}
+    case M.Versus{Material.Army{0n, 0n, 0n, 0n, 0n}, Material.Army{p, n, b, 1n+r, 0n}}: {==}
+    case M.Versus{Material.Army{0n, 0n, 0n, 0n, 0n}, Material.Army{p, n, 1n+b, 0n, 0n}}: {==}
+    case M.Versus{Material.Army{0n, 0n, 0n, 0n, 0n}, Material.Army{p, 1n+n, 0n, 0n, 0n}}: {==}
+    case M.Versus{Material.Army{0n, 0n, 0n, 0n, 0n}, Material.Army{1n+p, 0n, 0n, 0n, 0n}}: {==}
+    case M.Versus{Material.Army{0n, 0n, 0n, 0n, 0n}, Material.Army{0n, 0n, 0n, 0n, 0n}}: {==}
 
 type Men is Data:
   Bare{}
@@ -97,27 +98,27 @@ def select(m: Men) -> A.Family:
 def family(c: M.Class) -> A.Family:
   select(men(remove(c)))
 
-def extra_added(+x: A.Partner, +s: M.Side) -> {M.extras(M.add(A.companion(x), s)) == 1n+M.extras(s) : Nat}:
+def extra_added(+x: A.Partner, +s: Material.Army) -> {Material.extras(Material.add(A.companion(x), s)) == 1n+Material.extras(s) : Nat}:
   match x s:
-    case A.Officer{A.Queen{}} M.Army{_, _, _, _, _}: {==}
-    case A.Officer{A.Rook{}} M.Army{+q, +r, +b, +n, +p}:
+    case A.Officer{A.Queen{}} Material.Army{_, _, _, _, _}: {==}
+    case A.Officer{A.Rook{}} Material.Army{+p, +n, +b, +r, +q}:
       Equal.cong(Nat, Nat, v => (v + b + n + p : Nat), Nat.add(q, 1n+r), 1n+Nat.add(q, r), W.succ_right(q, r))
-    case A.Officer{A.Bishop{}} M.Army{+q, +r, +b, +n, +p}:
+    case A.Officer{A.Bishop{}} Material.Army{+p, +n, +b, +r, +q}:
       +qr = Nat.add(q, r)
       Equal.cong(Nat, Nat, v => (v + n + p : Nat), Nat.add(qr, 1n+b), 1n+Nat.add(qr, b), W.succ_right(qr, b))
-    case A.Officer{A.Knight{}} M.Army{+q, +r, +b, +n, +p}:
+    case A.Officer{A.Knight{}} Material.Army{+p, +n, +b, +r, +q}:
       +qrb = (q + r + b : Nat)
       Equal.cong(Nat, Nat, v => Nat.add(v, p), Nat.add(qrb, 1n+n), 1n+Nat.add(qrb, n), W.succ_right(qrb, n))
-    case A.Pawn{} M.Army{+q, +r, +b, +n, +p}: W.succ_right((q + r + b + n : Nat), p)
+    case A.Pawn{} Material.Army{+p, +n, +b, +r, +q}: W.succ_right((q + r + b + n : Nat), p)
 
 def counted(+w: Bool, +x: A.Partner, +c: M.Class) -> {M.piece_count(put(w, x, c)) == 1n+M.piece_count(c) : Nat}:
   match w c:
     case True{} M.Versus{+a, +b}:
-      Equal.cong(Nat, Nat, i => 2n+Nat.add(i, M.extras(b)), M.extras(M.add(A.companion(x), a)), 1n+M.extras(a), extra_added(x, a))
+      Equal.cong(Nat, Nat, i => 2n+Nat.add(i, Material.extras(b)), Material.extras(Material.add(A.companion(x), a)), 1n+Material.extras(a), extra_added(x, a))
     case False{} M.Versus{+a, +b}:
-      %Equal.sym(Nat, M.extras(M.add(A.companion(x), b)), 1n+M.extras(b), extra_added(x, b)) :
-        {2n+Nat.add(M.extras(a), _) == 3n+Nat.add(M.extras(a), M.extras(b)) : Nat}
-      Equal.cong(Nat, Nat, i => 2n+i, Nat.add(M.extras(a), 1n+M.extras(b)), 1n+Nat.add(M.extras(a), M.extras(b)), W.succ_right(M.extras(a), M.extras(b)))
+      %Equal.sym(Nat, Material.extras(Material.add(A.companion(x), b)), 1n+Material.extras(b), extra_added(x, b)) :
+        {2n+Nat.add(Material.extras(a), _) == 3n+Nat.add(Material.extras(a), Material.extras(b)) : Nat}
+      Equal.cong(Nat, Nat, i => 2n+i, Nat.add(Material.extras(a), 1n+Material.extras(b)), 1n+Nat.add(Material.extras(a), Material.extras(b)), W.succ_right(Material.extras(a), Material.extras(b)))
 
 # Each removal spends one slot from the original piece-count bound.
 def after_put(+used: Nat, +w: Bool, +x: A.Partner, +c: M.Class,
