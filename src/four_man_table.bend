@@ -10,7 +10,7 @@ import ./four_man_graph.bend as D
 import ./four_man_layers.bend as B
 import ./four_man_value.bend as F
 import ./three_man_index.bend as Three
-import ./three_man_moves_fast.bend as Fast
+import ./sparse_safety.bend as Safety
 import ./capture_tables.bend as Lower
 import ./wdl_trie.bend as T
 
@@ -73,10 +73,10 @@ def selected(+width: Nat, +pair: A.Pairing, +tables: Tables, +owner: Bool, good:
     case WhiteFirst{t}: good
     case Both{+w, +b}: picked(width, pair, owner, w, b, good)
 
-def cached(+layout: D.Layout, t: T.Table, +p: C.Position, +k: Addr.Key, on: Bool,
-           same: Maybe<&2, {p == D.position(layout, D.address(layout, k), 0n) : C.Position}>) -> L.WDL:
+def cached(t: T.Table, +p: C.Position, +k: Addr.Key, on: Bool,
+           same: Bool) -> L.WDL:
   match on same:
-    case True{} Some{_}: T.read(t, k)
+    case True{} True{}: T.read(t, k)
     case _ _: F.value(p)
 
 def read(+width: Nat, +pair: A.Pairing, s: Side, +p: C.Position, +k: Addr.Key) -> L.WDL:
@@ -85,7 +85,7 @@ def read(+width: Nat, +pair: A.Pairing, s: Side, +p: C.Position, +k: Addr.Key) -
       +layout = {D.Layout{pair, owner, width} : D.Layout}
       +a = D.address(layout, k)
       +decoded = D.position(layout, a, 0n)
-      cached(layout, t, p, k, D.usable(layout, a, decoded), Three.same(p, decoded))
+      cached(t, p, k, D.usable(layout, a, decoded), Three.same_position(p, decoded))
 
 def score(+width: Nat, +pair: A.Pairing, tables: Tables, h: Nat, +p: C.Position) -> L.WDL:
   match h:
@@ -95,17 +95,17 @@ def score(+width: Nat, +pair: A.Pairing, tables: Tables, h: Nat, +p: C.Position)
     case 1n+_: F.value(p)
 
 def cached_correct(+layout: D.Layout, +t: T.Table, +p: C.Position, +k: Addr.Key, +on: Bool,
-    +same: Maybe<&2, {p == D.position(layout, D.address(layout, k), 0n) : C.Position}>,
+    +same: Bool, ok: {Three.same_position(p, D.position(layout, D.address(layout, k), 0n)) == same : Bool},
     yes: {D.enabled(layout, D.address(layout, k)) == on : Bool}, zero: {C.clock(p) == 0n : Nat}, valid: D.Valid(layout, 100n, 0n, t)) ->
-    {cached(layout, t, p, k, on, same) == F.value(p) : L.WDL}:
+    {cached(t, p, k, on, same) == F.value(p) : L.WDL}:
   match on same:
-    case True{} Some{e}:
+    case True{} True{}:
       +a = D.address(layout, k)
       %Equal.sym(Nat, C.clock(p), 0n, zero) : {T.read(t, k) == F.layer(Nat.sub(100n, _), p) : L.WDL}
-      %Equal.sym(C.Position, p, D.position(layout, a, 0n), e) : {T.read(t, k) == F.layer(100n, _) : L.WDL}
+      %Equal.sym(C.Position, p, D.position(layout, a, 0n), Three.positions_agree(p, D.position(layout, a, 0n), ok)) : {T.read(t, k) == F.layer(100n, _) : L.WDL}
       Equal.trans(L.WDL, T.read(t, k), D.slot(layout, 100n, 0n, a), F.layer(100n, D.position(layout, a, 0n)),
         D.lookup(layout, 100n, 0n, t, k, valid), D.active_slot(layout, a, 100n, 0n, yes))
-    case True{} None{}: {==}
+    case True{} False{}: {==}
     case False{} _: {==}
 
 def read_correct(+width: Nat, +pair: A.Pairing, +s: Side, +p: C.Position, +k: Addr.Key, zero: {C.clock(p) == 0n : Nat}, valid: Valid(width, pair, s)) ->
@@ -114,7 +114,7 @@ def read_correct(+width: Nat, +pair: A.Pairing, +s: Side, +p: C.Position, +k: Ad
     case Side{+owner, +t}:
       +layout = {D.Layout{pair, owner, width} : D.Layout}
       +a = D.address(layout, k)
-      cached_correct(layout, t, p, k, D.enabled(layout, a), Three.same(p, D.position(layout, a, 0n)), {==}, zero, valid)
+      cached_correct(layout, t, p, k, D.enabled(layout, a), Three.same_position(p, D.position(layout, a, 0n)), {==}, {==}, zero, valid)
 
 def score_correct(+width: Nat, +pair: A.Pairing, +tables: Tables, +h: Nat, +p: C.Position, clock: {C.clock(p) == h : Nat}, good: Good(width, pair, tables)) ->
     {score(width, pair, tables, h, p) == F.value(p) : L.WDL}:
@@ -126,10 +126,10 @@ def score_correct(+width: Nat, +pair: A.Pairing, +tables: Tables, +h: Nat, +p: C
 
 def admissible(+b: C.Board, w: Bool) -> Bool:
   Nat.is_eq(List.length(&2, C.Cell, b), 64n) && Nat.is_eq(Material.king_count(True{}, b), 1n) && Nat.is_eq(Material.king_count(False{}, b), 1n) &&
-    Material.pawn_ranks(b, 0) && Fast.safe(64n, b, Bool.not(w))
+    Material.pawn_ranks(b, 0) && Safety.safe(b, Bool.not(w))
 
 def admitted(+b: C.Board, +w: Bool, yes: {Material.admissible(b, w) == True{} : Bool}) -> {admissible(b, w) == True{} : Bool}:
-  %Equal.sym(Bool, Fast.safe(64n, b, Bool.not(w)), C.king_safe(64n, b, Bool.not(w)), Fast.safe_exact(64n, b, Bool.not(w))) :
+  %Equal.sym(Bool, Safety.safe(b, Bool.not(w)), C.king_safe(64n, b, Bool.not(w)), Safety.safe_exact(b, Bool.not(w))) :
     {Nat.is_eq(List.length(&2, C.Cell, b), 64n) && Nat.is_eq(Material.king_count(True{}, b), 1n) && Nat.is_eq(Material.king_count(False{}, b), 1n) && Material.pawn_ranks(b, 0) && _ == True{} : Bool}
   yes
 

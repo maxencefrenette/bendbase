@@ -8,3 +8,12 @@ experimental = true
 [tasks.check]
 description = "Check the tablebase correctness proof"
 run = "bend check.bend --check-only"
+
+[tasks.bench-three-man]
+description = "Generate and count the full three-man WDL tables"
+run = """
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+bend bench_three_man.bend -o "$work/generate"
+time "$work/generate" +RTS --threads "${BEND_THREADS:-8}" -RTS
+"""

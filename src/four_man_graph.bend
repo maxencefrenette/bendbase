@@ -90,10 +90,10 @@ def prepend(k: Addr.Key, tail: Edges) -> Edges:
     case ThreeKeys{a, b, c, t}: FourKeys{k, a, b, c, t}
     case _: Indexed{k, tail}
 
-def quiet(+layout: Layout, +q: C.Position, +k: Addr.Key, on: Bool,
-          eq: Maybe<&2, {G.clocked(q, 0n) == position(layout, address(layout, k), 0n) : C.Position}>, tail: Edges) -> Edges:
+def quiet(+q: C.Position, +k: Addr.Key, on: Bool,
+          eq: Bool, tail: Edges) -> Edges:
   match on eq:
-    case True{} Some{_}: prepend(k, tail)
+    case True{} True{}: prepend(k, tail)
     case _ _: Other{q, False{}, tail}
 
 def capture(cache: Lower.Cache, +q: C.Position, small: Bool, tail: Edges) -> Edges:
@@ -109,7 +109,7 @@ def edges(+layout: Layout, +cache: Lower.Cache, rows: E.Rows) -> Edges:
       +k = key(layout, q)
       +a = address(layout, k)
       +decoded = position(layout, a, 0n)
-      quiet(layout, q, k, usable(layout, a, decoded), Three.same(G.clocked(q, 0n), decoded), edges(layout, cache, rest))
+      quiet(q, k, usable(layout, a, decoded), Three.same_position(G.clocked(q, 0n), decoded), edges(layout, cache, rest))
 
 def improve(prev: T.Table, k: Addr.Key, acc: L.WDL) -> L.WDL:
   match acc:
@@ -173,20 +173,21 @@ def quiet_value(+layout: Layout, +k: Addr.Key, +q: C.Position, +f: Nat, +h: Nat,
     lookup(layout, f, 1n+h, prev, k, valid), active_slot(layout, a, f, 1n+h, yes))
 
 def quiet_correct(+layout: Layout, +q: C.Position, +k: Addr.Key, +on: Bool,
-    +eq: Maybe<&2, {G.clocked(q, 0n) == position(layout, address(layout, k), 0n) : C.Position}>,
+    +eq: Bool, ok: {Three.same_position(G.clocked(q, 0n), position(layout, address(layout, k), 0n)) == eq : Bool},
     +tail: Edges, +acc: L.WDL, +f: Nat, +h: Nat, +prev: T.Table,
     yes: {enabled(layout, address(layout, k)) == on : Bool}, valid: Valid(layout, f, 1n+h, prev)) ->
-    {evaluate(f, h, prev, quiet(layout, q, k, on, eq, tail), acc) ==
+    {evaluate(f, h, prev, quiet(q, k, on, eq, tail), acc) ==
      evaluate(f, h, prev, tail, L.better(acc, L.flip(F.layer(f, G.clocked(q, 1n+h))))) : L.WDL}:
   match on eq:
-    case True{} Some{e}:
+    case True{} True{}:
+      e = Three.positions_agree(G.clocked(q, 0n), position(layout, address(layout, k), 0n), ok)
       %Equal.sym(L.WDL, evaluate(f, h, prev, prepend(k, tail), acc), evaluate(f, h, prev, tail, improve(prev, k, acc)), prepended(f, h, prev, k, tail, acc)) :
         {_ == evaluate(f, h, prev, tail, L.better(acc, L.flip(F.layer(f, G.clocked(q, 1n+h))))) : L.WDL}
       %Equal.sym(L.WDL, improve(prev, k, acc), L.better(acc, L.flip(T.read(prev, k))), improve_exact(prev, k, acc)) :
         {evaluate(f, h, prev, tail, _) == evaluate(f, h, prev, tail, L.better(acc, L.flip(F.layer(f, G.clocked(q, 1n+h))))) : L.WDL}
       Equal.cong(L.WDL, L.WDL, v => evaluate(f, h, prev, tail, L.better(acc, L.flip(v))), T.read(prev, k),
         F.layer(f, G.clocked(q, 1n+h)), quiet_value(layout, k, q, f, h, prev, valid, yes, e))
-    case True{} None{}: {==}
+    case True{} False{}: {==}
     case False{} _: {==}
 
 def capture_correct(+cache: Lower.Cache, +q: C.Position, +small: Bool, +tail: Edges, +acc: L.WDL, +f: Nat, +h: Nat, +prev: T.Table,
@@ -210,7 +211,7 @@ def edge_step(+layout: Layout, +cache: Lower.Cache, +row: C.MoveResult, +rows: E
     case C.Played{_, +q, False{}}:
       +k = key(layout, q)
       +a = address(layout, k)
-      quiet_correct(layout, q, k, enabled(layout, a), Three.same(G.clocked(q, 0n), position(layout, a, 0n)),
+      quiet_correct(layout, q, k, enabled(layout, a), Three.same_position(G.clocked(q, 0n), position(layout, a, 0n)), {==},
         edges(layout, cache, rows), acc, f, h, prev, {==}, valid)
 
 def correct(+layout: Layout, +cache: Lower.Cache, +rows: E.Rows, +acc: L.WDL, +f: Nat, +h: Nat, +prev: T.Table,

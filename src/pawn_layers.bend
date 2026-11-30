@@ -1,4 +1,5 @@
 import Base
+import ./three_man_moves_fast.bend as Fast
 import ./table_address.bend as Addr
 import ../laws/laws.bend as L
 import ../laws/move_rules.bend as C
@@ -20,14 +21,14 @@ import ./move_exact.bend as E
 
 def describe(+w: Nat, +s: I.Layout, cache: B.Stock, +p: C.Position, +xs: E.Rows) -> Graph.Graph:
   +empty = L.no_moves(xs)
-  Graph.Vertex{Bool.not(empty), L.in_check(p) && empty, D.edges(w, s, cache, xs)}
+  Graph.Vertex{Bool.not(empty), Fast.mate(empty, p), D.edges(w, s, cache, xs)}
 
 def vertex(+w: Nat, +s: I.Layout, ep: U32, cache: B.Stock, +k: Addr.Key, on: Bool) -> Graph.Graph:
   match on:
     case False{}: Graph.Outside{}
     case True{}:
       +p = I.position(s, k, ep, 0n)
-      describe(w, s, cache, p, V.moves(p))
+      describe(w, s, cache, p, Fast.all_moves(p))
 
 def graph(n: Nat, +bit: Addr.Key, +prefix: Addr.Key, +w: Nat, +s: I.Layout, +ep: U32, +cache: B.Stock) -> Graph.Graph:
   match n:
@@ -99,8 +100,13 @@ def vertex_correct(+on: Bool, +w: Nat, +s: I.Layout, +ep: U32, +cache: B.Stock, 
       +p = I.position(s, k, ep, 0n)
       +xs = V.moves(p)
       +q = G.clocked(p, h)
+      %Equal.sym(E.Rows, Fast.all_moves(p), xs, Fast.all_exact(p)) :
+        {sweep(h, prev, describe(w, s, cache, p, _)) == T.Uniform{B.slot(s, ep, h, k)} : T.Table}
       %Equal.sym(L.WDL, B.slot(s, ep, h, k), PV.value(I.position(s, k, ep, h)), B.active(s, ep, h, k, yes)) :
         {sweep(h, prev, describe(w, s, cache, p, xs)) == T.Uniform{_} : T.Table}
+      +empty = L.no_moves(xs)
+      %Equal.sym(Bool, Fast.mate(empty, p), L.in_check(p) && empty, Fast.mate_exact(empty, p)) :
+        {T.Uniform{node(h, prev, Bool.not(empty), _, D.edges(w, s, cache, xs))} == T.Uniform{PV.value(I.position(s, k, ep, h))} : T.Table}
       Equal.cong(L.WDL, T.Table, v => T.Uniform{v}, node(h, prev, Bool.not(L.no_moves(xs)), L.in_check(p) && L.no_moves(xs), D.edges(w, s, cache, xs)),
         PV.value(q), node_correct(w, s, cache, p, xs, h, prev, large(s, k, ep, h, yes), under, G.fast_moves(p, h, 64n), valid, good))
 

@@ -1,6 +1,10 @@
 import Base
 import ../laws/move_rules.bend as C
+import ../laws/laws.bend as L
 import ./move_exact.bend as E
+import ./board_attacks.bend as Attack
+import ./sparse_safety.bend as Safety
+import ./occupied_squares.bend as S
 
 # Hoist the source lookup out of both inner loops. A vacant square
 # contributes no moves at any destination or promotion.
@@ -9,44 +13,47 @@ def guarded(ok: Bool, run: Unit -> E.Rows) -> E.Rows:
     case False{}: []
     case True{}: run(Unit{})
 
-# Only a square containing the moving king needs a scan for attackers.
-def square_safe(king: Bool, board: C.Board, w: Bool, s: U32) -> Bool:
-  match king:
-    case False{}: True{}
-    case True{}: Bool.not(C.attacked(board, 64n, Bool.not(w), s))
+def in_check(p: C.Position) -> Bool:
+  match p:
+    case C.Pos{b, w, _, _, _}: Bool.not(Safety.safe(b, w))
 
-def safe(n: Nat, +board: C.Board, +w: Bool) -> Bool:
-  match n:
-    case 0n: True{}
-    case 1n++p:
-      +s = U32.from_nat(p)
-      square_safe(C.owns(~C.is_king, w, C.at(board, s)), board, w, s) && safe(p, board, w)
+def check_exact(+p: C.Position) -> {in_check(p) == L.in_check(p) : Bool}:
+  match p:
+    case C.Pos{+b, +w, _, _, _}:
+      Equal.cong(Bool, Bool, Bool.not, Safety.safe(b, w), C.king_safe(64n, b, w), Safety.safe_exact(b, w))
 
-def square_exact(+king: Bool, +board: C.Board, +w: Bool, +s: U32) ->
-    {square_safe(king, board, w, s) == Bool.not(king) || Bool.not(C.attacked(board, 64n, Bool.not(w), s)) : Bool}:
-  match king:
-    case False{}: {==}
-    case True{}: {==}
+# A vertex with legal moves cannot be mate. Avoid a second attack scan there.
+def mate(empty: Bool, p: C.Position) -> Bool:
+  match empty:
+    case False{}: False{}
+    case True{}: in_check(p)
 
-def safe_exact(+n: Nat, +board: C.Board, +w: Bool) -> {safe(n, board, w) == C.king_safe(n, board, w) : Bool}:
-  match n:
-    case 0n: {==}
-    case 1n++p:
-      +s = U32.from_nat(p)
-      +king = C.owns(~C.is_king, w, C.at(board, s))
-      %square_exact(king, board, w, s) : {square_safe(king, board, w, s) && safe(p, board, w) == _ && C.king_safe(p, board, w) : Bool}
-      Equal.cong(Bool, Bool, b => square_safe(king, board, w, s) && b, safe(p, board, w), C.king_safe(p, board, w), safe_exact(p, board, w))
+def mate_flag(+empty: Bool, +check: Bool) -> {Bool.pick(Bool, empty, check, False{}) == check && empty : Bool}:
+  match empty check:
+    case False{} False{}: {==}
+    case False{} True{}: {==}
+    case True{} False{}: {==}
+    case True{} True{}: {==}
 
-def finish(+board: C.Board, +w: Bool, +rights: U32, +h: Nat, +a: U32, +b: U32, +z: U32, +k: C.KindOfMan) -> E.Rows:
-  guarded(safe(64n, C.after_piece(board, w, k, a, b, z), w),
-    u => [C.result(board, w, rights, h, a, b, z, k)])
+def mate_exact(+empty: Bool, +p: C.Position) -> {mate(empty, p) == L.in_check(p) && empty : Bool}:
+  match empty:
+    case False{}: mate_flag(False{}, L.in_check(p))
+    case True{}: Equal.trans(Bool, in_check(p), L.in_check(p), L.in_check(p) && True{}, check_exact(p), mate_flag(True{}, L.in_check(p)))
+
+# Read the updated board once for both king safety and the returned move.
+def checked(w: Bool, +r: C.MoveResult) -> E.Rows:
+  match r:
+    case C.Played{_, C.Pos{board, _, _, _, _}, _}: guarded(Safety.safe(board, w), u => [r])
+
+def finish(board: C.Board, +w: Bool, rights: U32, h: Nat, a: U32, b: U32, z: U32, k: C.KindOfMan) -> E.Rows:
+  checked(w, C.result(board, w, rights, h, a, b, z, k))
 
 def candidate(+board: C.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +z: U32, c: C.Cell) -> E.Rows:
   match c:
     case C.Vacant{}: []
     case C.Man{color, +k}:
       guarded(Bool.not(Bool.xor(w, color)) && C.target_ok(w, C.at(board, b)),
-        u => guarded(C.geometry(board, r, w, ep, a, b, z, k), v => finish(board, w, r, h, a, b, z, k)))
+        u => guarded(Attack.geometry(board, r, w, ep, a, b, z, k), v => finish(board, w, r, h, a, b, z, k)))
 
 def choose_row(ok: Bool, +board: C.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat,
                +a: U32, +b: U32, +z: U32, c: C.Cell) -> E.Rows:
@@ -67,7 +74,7 @@ def codes(+ok: Bool, +board: C.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat,
 # Hoist source, target, and turn checks out of the promotion loop. On a
 # pawnless board the only legal promotion code is zero.
 def attempt(inside: Bool, +board: C.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +k: C.KindOfMan, +z: U32) -> E.Rows:
-  guarded(inside, u => guarded(C.geometry(board, r, w, ep, a, b, z, k), v => finish(board, w, r, h, a, b, z, k)))
+  guarded(inside, u => guarded(Attack.geometry(board, r, w, ep, a, b, z, k), v => finish(board, w, r, h, a, b, z, k)))
 
 def alternatives(+inside: Bool, +board: C.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +k: C.KindOfMan, n: Nat) -> E.Rows:
   match n:
@@ -115,6 +122,21 @@ def sources(+board: C.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, n: Nat) -> E.
       +a = U32.from_nat(i)
       E.append(source(board, w, r, ep, h, a, C.at(board, a)), sources(board, w, r, ep, h, i))
 
+def own_source(ours: Bool, board: C.Board, w: Bool, r: U32, ep: U32, h: Nat, a: U32, color: Bool, k: C.KindOfMan) -> E.Rows:
+  match ours:
+    case False{}: []
+    case True{}: source(board, w, r, ep, h, a, C.Man{color, k})
+
+def from_men(xs: S.Men, +board: C.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat) -> E.Rows:
+  match xs:
+    case Nil{}: []
+    case S.Man{a, +color, k} <> rest:
+      E.append(own_source(Bool.not(Bool.xor(w, color)), board, w, r, ep, h, a, color, k), from_men(rest, board, w, r, ep, h))
+
+def all_moves(p: C.Position) -> E.Rows:
+  match p:
+    case C.Pos{+board, w, r, ep, h}: from_men(S.occupied(board), board, w, r, ep, h)
+
 def moves(p: C.Position, n: Nat) -> E.Rows:
   match p:
     case C.Pos{board, w, r, ep, h}: sources(board, w, r, ep, h, n)
@@ -142,7 +164,9 @@ def candidate_exact(+board: C.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +a: U
       +first = Bool.not(Bool.xor(w, color)) && C.target_ok(w, C.at(board, b))
       +geom = C.geometry(board, r, w, ep, a, b, z, k)
       +played = C.result(board, w, r, h, a, b, z, k)
-      %Equal.sym(Bool, safe(64n, after, w), C.king_safe(64n, after, w), safe_exact(64n, after, w)) :
+      %Equal.sym(Bool, Attack.geometry(board, r, w, ep, a, b, z, k), geom, Attack.geometry_exact(board, r, w, ep, a, b, z, k)) :
+        {guarded(first, u => guarded(_, v => finish(board, w, r, h, a, b, z, k))) == C.accept(first && geom && C.king_safe(64n, after, w), played) : E.Rows}
+      %Equal.sym(Bool, Safety.safe(after, w), C.king_safe(64n, after, w), Safety.safe_exact(after, w)) :
         {guarded(first, u => guarded(geom, v => guarded(_, t => [played]))) == C.accept(first && geom && C.king_safe(64n, after, w), played) : E.Rows}
       guards_exact(Bool.not(Bool.xor(w, color)) && C.target_ok(w, C.at(board, b)), C.geometry(board, r, w, ep, a, b, z, k),
         C.king_safe(64n, C.after_piece(board, w, k, a, b, z), w), C.result(board, w, r, h, a, b, z, k))
@@ -249,6 +273,67 @@ def sources_exact(+board: C.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +n: Nat
       join(one, E.destinations(p, a, 64n), sources(board, w, r, ep, h, i), E.sources(p, i),
         Equal.trans(E.Rows, one, dests(U32.is_lt(a, 64), board, w, r, ep, h, a, c, 64n), E.destinations(p, a, 64n),
           source_dests(board, w, r, ep, h, a, c), dests_exact(board, w, r, ep, h, a, 64n)), sources_exact(board, w, r, ep, h, i))
+
+def off_square(+on: Bool, +board: C.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +k: C.KindOfMan) ->
+    {options(on && False{}, board, w, r, ep, h, a, b, k) == [] : E.Rows}:
+  match on:
+    case False{}: {==}
+    case True{}: {==}
+
+def off_target(+ok: Bool, +w: Bool, +color: Bool, +board: C.Board, +r: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +k: C.KindOfMan,
+               enemy: {Bool.not(Bool.xor(w, color)) == False{} : Bool}) ->
+    {target(ok, board, w, r, ep, h, a, b, C.Man{color, k}) == [] : E.Rows}:
+  %Equal.sym(Bool, Bool.not(Bool.xor(w, color)), False{}, enemy) :
+    {options((ok && U32.is_lt(b, 64)) && (_ && C.target_ok(w, C.at(board, b))), board, w, r, ep, h, a, b, k) == [] : E.Rows}
+  off_square(ok && U32.is_lt(b, 64), board, w, r, ep, h, a, b, k)
+
+def enemy_dests(+n: Nat, +board: C.Board, +w: Bool, +color: Bool, +r: U32, +ep: U32, +h: Nat, +a: U32, +k: C.KindOfMan,
+                +enemy: {Bool.not(Bool.xor(w, color)) == False{} : Bool}) ->
+    {dests(U32.is_lt(a, 64), board, w, r, ep, h, a, C.Man{color, k}, n) == [] : E.Rows}:
+  match n:
+    case 0n: {==}
+    case 1n++j:
+      +b = U32.from_nat(j)
+      +ok = U32.is_lt(a, 64)
+      +c = {C.Man{color, k} : C.Cell}
+      join(target(ok, board, w, r, ep, h, a, b, c), [], dests(ok, board, w, r, ep, h, a, c, j), [],
+        off_target(ok, w, color, board, r, ep, h, a, b, k, enemy), enemy_dests(j, board, w, color, r, ep, h, a, k, enemy))
+
+def own_exact(+ours: Bool, +board: C.Board, +w: Bool, +color: Bool, +r: U32, +ep: U32, +h: Nat, +a: U32, +k: C.KindOfMan,
+              eq: {Bool.not(Bool.xor(w, color)) == ours : Bool}) ->
+    {own_source(ours, board, w, r, ep, h, a, color, k) == source(board, w, r, ep, h, a, C.Man{color, k}) : E.Rows}:
+  match ours:
+    case True{}: {==}
+    case False{}: Equal.sym(E.Rows, source(board, w, r, ep, h, a, C.Man{color, k}), [], enemy_dests(64n, board, w, color, r, ep, h, a, k, eq))
+
+def from_step(+c: C.Cell, +a: U32, +rest: S.Men, +board: C.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat) ->
+    {from_men(S.keep(c, a, rest), board, w, r, ep, h) == E.append(source(board, w, r, ep, h, a, c), from_men(rest, board, w, r, ep, h)) : E.Rows}:
+  match c:
+    case C.Vacant{}: {==}
+    case C.Man{+color, +k}:
+      +ours = Bool.not(Bool.xor(w, color))
+      Equal.cong(E.Rows, E.Rows, xs => E.append(xs, from_men(rest, board, w, r, ep, h)),
+        own_source(ours, board, w, r, ep, h, a, color, k), source(board, w, r, ep, h, a, c), own_exact(ours, board, w, color, r, ep, h, a, k, {==}))
+
+def from_exact(+n: Nat, +board: C.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat) ->
+    {from_men(S.gather(S.reference_sites(n), board, []), board, w, r, ep, h) == sources(board, w, r, ep, h, n) : E.Rows}:
+  match n:
+    case 0n: {==}
+    case 1n++j:
+      +a = U32.from_nat(j)
+      +c = C.at(board, a)
+      +rest = S.gather(S.reference_sites(j), board, [])
+      %Equal.sym(E.Rows, from_men(S.keep(c, a, rest), board, w, r, ep, h), E.append(source(board, w, r, ep, h, a, c), from_men(rest, board, w, r, ep, h)),
+        from_step(c, a, rest, board, w, r, ep, h)) : {_ == sources(board, w, r, ep, h, 1n+j) : E.Rows}
+      Equal.cong(E.Rows, E.Rows, xs => E.append(source(board, w, r, ep, h, a, c), xs),
+        from_men(rest, board, w, r, ep, h), sources(board, w, r, ep, h, j), from_exact(j, board, w, r, ep, h))
+
+def all_exact(+p: C.Position) -> {all_moves(p) == moves(p, 64n) : E.Rows}:
+  match p:
+    case C.Pos{+board, +w, +r, +ep, +h}:
+      %Equal.sym(S.Men, S.occupied(board), S.gather(S.reference_sites(64n), board, []), S.occupied_exact(board)) :
+        {from_men(_, board, w, r, ep, h) == sources(board, w, r, ep, h, 64n) : E.Rows}
+      from_exact(64n, board, w, r, ep, h)
 
 def exact(+p: C.Position, +n: Nat) -> {moves(p, n) == E.moves_to(p, n) : E.Rows}:
   match p:

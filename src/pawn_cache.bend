@@ -28,36 +28,36 @@ def active(+layout: Plane.Layout, +ep: U32, +h: Nat, +k: Addr.Key, yes: {Plane.e
   %Equal.sym(Bool, Plane.enabled(layout, k), True{}, yes) : {D.stored(_, u => V.value(Plane.position(layout, k, ep, h))) == V.value(Plane.position(layout, k, ep, h)) : L.WDL}
   {==}
 
-def hit(+w: Nat, +s: Plane.Layout, +ep: U32, +t: T.Table, +p: C.Position, +k: Addr.Key, on: Bool,
-        same: Maybe<&2, {p == Plane.position(s, T.address(w, Addr.one(), Addr.zero(), k), ep, 0n) : C.Position}>) -> L.WDL:
+def hit(+t: T.Table, +p: C.Position, +k: Addr.Key, on: Bool,
+        same: Bool) -> L.WDL:
   match on same:
-    case True{} Some{_}: T.read(t, k)
+    case True{} True{}: T.read(t, k)
     case _ _: V.value(p)
 
 def hit_correct(+w: Nat, +s: Plane.Layout, +ep: U32, +t: T.Table, +p: C.Position, +k: Addr.Key, +on: Bool,
-    +same: Maybe<&2, {p == Plane.position(s, T.address(w, Addr.one(), Addr.zero(), k), ep, 0n) : C.Position}>,
+    +same: Bool, checked: {Index.same_position(p, Plane.position(s, T.address(w, Addr.one(), Addr.zero(), k), ep, 0n)) == same : Bool},
     yes: {Plane.enabled(s, T.address(w, Addr.one(), Addr.zero(), k)) == on : Bool}, valid: Valid(w, s, ep, 0n, t)) ->
-    {hit(w, s, ep, t, p, k, on, same) == V.value(p) : L.WDL}:
+    {hit(t, p, k, on, same) == V.value(p) : L.WDL}:
   match on same:
-    case True{} Some{eq}:
+    case True{} True{}:
       +a = T.address(w, Addr.one(), Addr.zero(), k)
-      %Equal.sym(C.Position, p, Plane.position(s, a, ep, 0n), eq) : {T.read(t, k) == V.value(_) : L.WDL}
+      %Equal.sym(C.Position, p, Plane.position(s, a, ep, 0n), Index.positions_agree(p, Plane.position(s, a, ep, 0n), checked)) : {T.read(t, k) == V.value(_) : L.WDL}
       Equal.trans(L.WDL, T.read(t, k), slot(s, ep, 0n, a), V.value(Plane.position(s, a, ep, 0n)),
         T.correct(slot(s, ep, 0n), w, Addr.one(), Addr.zero(), t, k, valid), active(s, ep, 0n, a, yes))
-    case True{} None{}: {==}
+    case True{} False{}: {==}
     case False{} _: {==}
 
 def read_plane(+w: Nat, +s: Plane.Layout, +ep: U32, t: T.Table, +p: C.Position) -> L.WDL:
   +k = Plane.key(s, p)
   +a = T.address(w, Addr.one(), Addr.zero(), k)
   +decoded = Plane.position(s, a, ep, 0n)
-  hit(w, s, ep, t, p, k, Plane.usable(s, a, decoded), Index.same(p, decoded))
+  hit(t, p, k, Plane.usable(s, a, decoded), Index.same_position(p, decoded))
 
 def plane_correct(+w: Nat, +s: Plane.Layout, +ep: U32, +t: T.Table, +p: C.Position, good: Valid(w, s, ep, 0n, t)) ->
     {read_plane(w, s, ep, t, p) == V.value(p) : L.WDL}:
   +k = Plane.key(s, p)
   +a = T.address(w, Addr.one(), Addr.zero(), k)
-  hit_correct(w, s, ep, t, p, k, Plane.enabled(s, a), Index.same(p, Plane.position(s, a, ep, 0n)), {==}, good)
+  hit_correct(w, s, ep, t, p, k, Plane.enabled(s, a), Index.same_position(p, Plane.position(s, a, ep, 0n)), {==}, {==}, good)
 
 # The directory contains fixed-pawn slices and the pawnless promotion tables.
 type Entry is Data:

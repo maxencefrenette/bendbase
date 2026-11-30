@@ -150,8 +150,11 @@ def answer(inside: Bool, b: B.Book, +p: C.Position) -> Maybe<L.WDL>:
 def probe(+pair: A.PawnEnding, b: B.Book, +p: C.Position) -> Maybe<L.WDL>:
   answer(belongs(pair, p), b, p)
 
+def valid_probe(+pair: A.PawnEnding, +b: B.Book, +p: C.Position, root: A.Playable(A.pawn_material(pair), p), good: B.Good(b)) ->
+    {probe(pair, b, p) == Some{V.value(p)} : Maybe<L.WDL>}:
+  %Equal.sym(Bool, belongs(pair, p), True{}, member(pair, p, root)) : {answer(_, b, p) == Some{V.value(p)} : Maybe<L.WDL>}
+  Equal.cong(L.WDL, Maybe<L.WDL>, v => Some{v}, score(b, p, C.clock(p)), V.value(p), score_correct(b, p, C.clock(p), {==}, good))
+
 def correct(+castling: Bool, +w: Nat, +four: Nat, +three: Nat, +pair: A.PawnEnding, +p: C.Position, root: A.Playable(A.pawn_material(pair), p)) ->
     {probe(pair, generate(castling, w, four, three, pair), p) == Some{V.value(p)} : Maybe<L.WDL>}:
-  +b = generate(castling, w, four, three, pair)
-  %Equal.sym(Bool, belongs(pair, p), True{}, member(pair, p, root)) : {answer(_, b, p) == Some{V.value(p)} : Maybe<L.WDL>}
-  Equal.cong(L.WDL, Maybe<L.WDL>, v => Some{v}, score(b, p, C.clock(p)), V.value(p), score_correct(b, p, C.clock(p), {==}, generated(castling, w, four, three, pair)))
+  valid_probe(pair, generate(castling, w, four, three, pair), p, root, generated(castling, w, four, three, pair))

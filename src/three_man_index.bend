@@ -1,6 +1,7 @@
 import Base
 import ../laws/move_rules.bend as C
 import ./kvk_move.bend as Move
+import ./king_safety.bend as K
 import ./four_man_material.bend as A
 
 # The low 20 bits hold the squares, owner and turn. Four castling bits follow.
@@ -103,54 +104,72 @@ def same_cell(+a: C.Cell, +b: C.Cell) -> Maybe<&2, {a == b : C.Cell}>:
     case C.Man{+w, +k} C.Man{+v, +j}: same_man(w, v, k, j, same_bool(w, v), same_kind(k, j))
     case _ _: None{}
 
-def same_cons(+a: C.Cell, +b: C.Cell, +t: C.Board, +u: C.Board,
-              heads: Maybe<&2, {a == b : C.Cell}>, tails: Maybe<&2, {t == u : C.Board}>) ->
-    Maybe<&2, {a <> t == b <> u : C.Board}>:
-  match heads tails:
-    case Some{head} Some{tail}:
-      %head : Maybe<&2, {a <> t == _ <> u : C.Board}>
-      %tail : Maybe<&2, {a <> t == a <> _ : C.Board}>
-      Some{{==}}
-    case _ _: None{}
+# Generation compares millions of canonical successors. Check their fields
+# directly and reconstruct equality only in the proof of a successful hit.
+def yes(-A: Data, x: Maybe<&2, A>) -> Bool:
+  match x:
+    case None{}: False{}
+    case Some{_}: True{}
 
-def same_board(+a: C.Board, +b: C.Board) -> Maybe<&2, {a == b : C.Board}>:
+def witness(-A: Data, +x: Maybe<&2, A>, ok: {yes(A, x) == True{} : Bool}) -> A:
+  match x:
+    case None{}: Empty.absurd(A, Move.absurd_bool(ok))
+    case Some{a}: a
+
+def cells_equal(+a: C.Cell, +b: C.Cell) -> Bool:
+  yes({a == b : C.Cell}, same_cell(a, b))
+
+def boards_equal(a: C.Board, b: C.Board) -> Bool:
   match a b:
-    case Nil{} Nil{}: Some{{==}}
-    case +x <> +t +y <> +u: same_cons(x, y, t, u, same_cell(x, y), same_board(t, u))
-    case _ _: None{}
+    case Nil{} Nil{}: True{}
+    case C.Vacant{} <> t C.Vacant{} <> u: boards_equal(t, u)
+    case C.Man{w, k} <> t C.Man{v, j} <> u: cells_equal(C.Man{w, k}, C.Man{v, j}) && boards_equal(t, u)
+    case _ _: False{}
 
-def same_succ(+x: Nat, +y: Nat, eq: Maybe<&2, {x == y : Nat}>) -> Maybe<&2, {1n+x == 1n+y : Nat}>:
-  match eq:
-    case None{}: None{}
-    case Some{e}: Some{Equal.cong(Nat, Nat, n => 1n+n, x, y, e)}
-
-def same_nat(+a: Nat, +b: Nat) -> Maybe<&2, {a == b : Nat}>:
+def boards_agree(+a: C.Board, +b: C.Board, +ok: {boards_equal(a, b) == True{} : Bool}) -> {a == b : C.Board}:
   match a b:
-    case 0n 0n: Some{{==}}
-    case 1n++x 1n++y: same_succ(x, y, same_nat(x, y))
-    case _ _: None{}
+    case Nil{} Nil{}: {==}
+    case C.Vacant{} <> +t C.Vacant{} <> +u: Equal.cong(C.Board, C.Board, xs => C.Vacant{} <> xs, t, u, boards_agree(t, u, ok))
+    case C.Man{+w, +k} <> +t C.Man{+v, +j} <> +u:
+      +c = {C.Man{w, k} : C.Cell}
+      +d = {C.Man{v, j} : C.Cell}
+      +head = cells_equal(c, d)
+      +tail = boards_equal(t, u)
+      eq = witness({c == d : C.Cell}, same_cell(c, d), K.and_left(head, tail, ok))
+      %eq : {c <> t == _ <> u : C.Board}
+      Equal.cong(C.Board, C.Board, xs => c <> xs, t, u, boards_agree(t, u, K.and_right(head, tail, ok)))
+    case Nil{} _ <> _: Empty.absurd({a == b : C.Board}, Move.absurd_bool(ok))
+    case _ <> _ Nil{}: Empty.absurd({a == b : C.Board}, Move.absurd_bool(ok))
+    case C.Vacant{} <> _ C.Man{_, _} <> _: Empty.absurd({a == b : C.Board}, Move.absurd_bool(ok))
+    case C.Man{_, _} <> _ C.Vacant{} <> _: Empty.absurd({a == b : C.Board}, Move.absurd_bool(ok))
 
-def word_match(+a: U32, +b: U32, +same: Bool, eq: {U32.is_eq(a, b) == same : Bool}) -> Maybe<&2, {a == b : U32}>:
-  match same:
-    case False{}: None{}
-    case True{}: Some{Move.eq_u32(a, b, eq)}
+def same_position(p: C.Position, q: C.Position) -> Bool:
+  match p q:
+    case C.Pos{a, +w, r, e, h} C.Pos{b, +v, s, d, j}:
+      (boards_equal(a, b) && yes({w == v : Bool}, same_bool(w, v))) &&
+        (U32.is_eq(r, s) && (U32.is_eq(e, d) && Nat.is_eq(h, j)))
 
-def combine(+a: C.Board, +b: C.Board, +w: Bool, +v: Bool, +r: U32, +s: U32, +e: U32, +d: U32, +h: Nat, +j: Nat,
-            boards: Maybe<&2, {a == b : C.Board}>, turns: Maybe<&2, {w == v : Bool}>, rights: Maybe<&2, {r == s : U32}>,
-            eps: Maybe<&2, {e == d : U32}>, clocks: Maybe<&2, {h == j : Nat}>) ->
-    Maybe<&2, {C.Pos{a, w, r, e, h} == C.Pos{b, v, s, d, j} : C.Position}>:
-  match boards turns rights eps clocks:
-    case Some{ba} Some{wv} Some{rs} Some{ed} Some{hj}:
-      %ba : Maybe<&2, {C.Pos{a, w, r, e, h} == C.Pos{_, v, s, d, j} : C.Position}>
-      %wv : Maybe<&2, {C.Pos{a, w, r, e, h} == C.Pos{a, _, s, d, j} : C.Position}>
-      %rs : Maybe<&2, {C.Pos{a, w, r, e, h} == C.Pos{a, w, _, d, j} : C.Position}>
-      %ed : Maybe<&2, {C.Pos{a, w, r, e, h} == C.Pos{a, w, r, _, j} : C.Position}>
-      %hj : Maybe<&2, {C.Pos{a, w, r, e, h} == C.Pos{a, w, r, e, _} : C.Position}>
-      Some{{==}}
-    case _ _ _ _ _: None{}
+def clocks_agree(+h: Nat, +j: Nat, ok: {Nat.is_eq(h, j) == True{} : Bool}) -> {h == j : Nat}:
+  match h j:
+    case 0n 0n: {==}
+    case 1n++a 1n++b: Equal.cong(Nat, Nat, n => 1n+n, a, b, clocks_agree(a, b, ok))
+    case 0n 1n+_: Empty.absurd({h == j : Nat}, Move.absurd_bool(ok))
+    case 1n+_ 0n: Empty.absurd({h == j : Nat}, Move.absurd_bool(ok))
 
-def same(+p: C.Position, +q: C.Position) -> Maybe<&2, {p == q : C.Position}>:
+def positions_agree(+p: C.Position, +q: C.Position, +ok: {same_position(p, q) == True{} : Bool}) -> {p == q : C.Position}:
   match p q:
     case C.Pos{+a, +w, +r, +e, +h} C.Pos{+b, +v, +s, +d, +j}:
-      combine(a, b, w, v, r, s, e, d, h, j, same_board(a, b), same_bool(w, v), word_match(r, s, U32.is_eq(r, s), {==}),
-              word_match(e, d, U32.is_eq(e, d), {==}), same_nat(h, j))
+      +board = boards_equal(a, b)
+      +turn = yes({w == v : Bool}, same_bool(w, v))
+      +rights = U32.is_eq(r, s)
+      +ep = U32.is_eq(e, d)
+      +clock = Nat.is_eq(h, j)
+      +men = K.and_left(board && turn, rights && (ep && clock), ok)
+      +flags = K.and_right(board && turn, rights && (ep && clock), ok)
+      +time = K.and_right(rights, ep && clock, flags)
+      %boards_agree(a, b, K.and_left(board, turn, men)) : {p == C.Pos{_, v, s, d, j} : C.Position}
+      %witness({w == v : Bool}, same_bool(w, v), K.and_right(board, turn, men)) : {p == C.Pos{a, _, s, d, j} : C.Position}
+      %Move.eq_u32(r, s, K.and_left(rights, ep && clock, flags)) : {p == C.Pos{a, w, _, d, j} : C.Position}
+      %Move.eq_u32(e, d, K.and_left(ep, clock, time)) : {p == C.Pos{a, w, r, _, j} : C.Position}
+      %clocks_agree(h, j, K.and_right(ep, clock, time)) : {p == C.Pos{a, w, r, e, _} : C.Position}
+      {==}

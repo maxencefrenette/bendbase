@@ -3,6 +3,7 @@ import ./five_man_index.bend as Index
 import ./five_man_layers.bend as Stream
 import ./pawn_cache.bend as B
 import ./pawn_layers.bend as Cached
+import ./pawn_convergence.bend as Converge
 import ./table_address.bend as Addr
 import ./table_layout.bend as Layout
 import ./wdl_trie.bend as T
@@ -42,7 +43,7 @@ def build(reuse: Bool, +w: Nat, +s: Layout.Layout, +cache: B.Stock, book: B.Book
   match reuse:
     case True{}:
       +g = Cached.graph(w, Addr.one(), Addr.zero(), w, s, 64, cache)
-      +next = Cached.layers(99n, 1n, g)
+      +next = Converge.layers(99n, 1n, g)
       planes(Layout.ep_targets(s), Layout.slice_id(s), w, s, cache, next, Cached.sweep(0n, next, g), book)
     case False{}:
       +next = Stream.layers(99n, 1n, w, s, cache)
@@ -61,7 +62,9 @@ def same_book(+reuse: Bool, +w: Nat, +s: Layout.Layout, +cache: B.Stock, +book: 
         {planes(eps, id, w, s, cache, _, Stream.layers(100n, 0n, w, s, cache), book) == build(True{}, w, s, cache, book) : B.Book}
       %Stream.same_layers(100n, 0n, w, s, cache) :
         {planes(eps, id, w, s, cache, Cached.layers(99n, 1n, g), _, book) == build(True{}, w, s, cache, book) : B.Book}
-      {==}
+      Equal.cong(T.Table, B.Book, +v => planes(eps, id, w, s, cache, v, Cached.sweep(0n, v, g), book),
+        Cached.layers(99n, 1n, g), Converge.layers(99n, 1n, g),
+        Equal.sym(T.Table, Converge.layers(99n, 1n, g), Cached.layers(99n, 1n, g), Converge.equivalent(99n, 1n, g)))
 
 # Thirteen address bits cover the kings and turn. One mobile officer adds six.
 def reuse_graph(width: Nat) -> Bool: Nat.is_le(width, 19n)

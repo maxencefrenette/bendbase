@@ -11,10 +11,10 @@ import ./three_man_index.bend as Three
 import ./three_man_graph.bend as G
 import ./move_exact.bend as E
 
-def quiet(+width: Nat, +s: I.Layout, +q: C.Position, +k: Addr.Key, on: Bool,
-          eq: Maybe<&2, {G.clocked(q, 0n) == I.position(s, T.address(width, Addr.one(), Addr.zero(), k), 64, 0n) : C.Position}>, tail: D.Edges) -> D.Edges:
+def quiet(+q: C.Position, +k: Addr.Key, on: Bool,
+          eq: Bool, tail: D.Edges) -> D.Edges:
   match on eq:
-    case True{} Some{_}: D.prepend(k, tail)
+    case True{} True{}: D.prepend(k, tail)
     case _ _: D.Other{q, False{}, tail}
 
 def edges(+w: Nat, +s: I.Layout, +cache: B.Stock, xs: E.Rows) -> D.Edges:
@@ -25,7 +25,7 @@ def edges(+w: Nat, +s: I.Layout, +cache: B.Stock, xs: E.Rows) -> D.Edges:
       +k = I.key(s, p)
       +a = T.address(w, Addr.one(), Addr.zero(), k)
       +decoded = I.position(s, a, 64, 0n)
-      quiet(w, s, p, k, I.usable(s, a, decoded), Three.same(G.clocked(p, 0n), decoded), edges(w, s, cache, tail))
+      quiet(p, k, I.usable(s, a, decoded), Three.same_position(G.clocked(p, 0n), decoded), edges(w, s, cache, tail))
 
 def fallback(+unused: Nat, +p: C.Position) -> L.WDL:
   V.value(p)
@@ -50,19 +50,20 @@ def quiet_value(+w: Nat, +s: I.Layout, +k: Addr.Key, +q: C.Position, +h: Nat, +p
     T.correct(B.slot(s, 64, 1n+h), w, Addr.one(), Addr.zero(), prev, k, valid), B.active(s, 64, 1n+h, a, yes))
 
 def quiet_correct(+w: Nat, +s: I.Layout, +q: C.Position, +k: Addr.Key, +on: Bool,
-    +eq: Maybe<&2, {G.clocked(q, 0n) == I.position(s, T.address(w, Addr.one(), Addr.zero(), k), 64, 0n) : C.Position}>,
+    +eq: Bool, ok: {Three.same_position(G.clocked(q, 0n), I.position(s, T.address(w, Addr.one(), Addr.zero(), k), 64, 0n)) == eq : Bool},
     +tail: D.Edges, +acc: L.WDL, +h: Nat, +prev: T.Table,
     yes: {I.enabled(s, T.address(w, Addr.one(), Addr.zero(), k)) == on : Bool}, valid: B.Valid(w, s, 64, 1n+h, prev)) ->
-    {evaluate(h, prev, quiet(w, s, q, k, on, eq, tail), acc) == evaluate(h, prev, tail, L.better(acc, L.flip(V.value(G.clocked(q, 1n+h))))) : L.WDL}:
+    {evaluate(h, prev, quiet(q, k, on, eq, tail), acc) == evaluate(h, prev, tail, L.better(acc, L.flip(V.value(G.clocked(q, 1n+h))))) : L.WDL}:
   match on eq:
-    case True{} Some{e}:
+    case True{} True{}:
+      e = Three.positions_agree(G.clocked(q, 0n), I.position(s, T.address(w, Addr.one(), Addr.zero(), k), 64, 0n), ok)
       %Equal.sym(L.WDL, evaluate(h, prev, D.prepend(k, tail), acc), evaluate(h, prev, tail, D.improve(prev, k, acc)), D.prepended_with(~fallback, 0n, h, prev, k, tail, acc)) :
         {_ == evaluate(h, prev, tail, L.better(acc, L.flip(V.value(G.clocked(q, 1n+h))))) : L.WDL}
       %Equal.sym(L.WDL, D.improve(prev, k, acc), L.better(acc, L.flip(T.read(prev, k))), D.improve_exact(prev, k, acc)) :
         {evaluate(h, prev, tail, _) == evaluate(h, prev, tail, L.better(acc, L.flip(V.value(G.clocked(q, 1n+h))))) : L.WDL}
       Equal.cong(L.WDL, L.WDL, v => evaluate(h, prev, tail, L.better(acc, L.flip(v))), T.read(prev, k), V.value(G.clocked(q, 1n+h)),
         quiet_value(w, s, k, q, h, prev, valid, yes, e))
-    case True{} None{}: {==}
+    case True{} False{}: {==}
     case False{} _: {==}
 
 def edge_step(+w: Nat, +s: I.Layout, +cache: B.Stock, +r: C.MoveResult, +xs: E.Rows, +acc: L.WDL, +h: Nat, +prev: T.Table,
@@ -76,7 +77,7 @@ def edge_step(+w: Nat, +s: I.Layout, +cache: B.Stock, +r: C.MoveResult, +xs: E.R
     case C.Played{_, +q, False{}}:
       +k = I.key(s, q)
       +a = T.address(w, Addr.one(), Addr.zero(), k)
-      quiet_correct(w, s, q, k, I.enabled(s, a), Three.same(G.clocked(q, 0n), I.position(s, a, 64, 0n)),
+      quiet_correct(w, s, q, k, I.enabled(s, a), Three.same_position(G.clocked(q, 0n), I.position(s, a, 64, 0n)), {==},
         edges(w, s, cache, xs), acc, h, prev, {==}, valid)
 
 def best(xs: E.Rows, acc: L.WDL) -> L.WDL:
