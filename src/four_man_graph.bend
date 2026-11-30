@@ -1,4 +1,5 @@
 import Base
+import ./table_address.bend as Addr
 import ../laws/move_rules.bend as C
 import ../laws/laws.bend as L
 import ./four_man_material.bend as M
@@ -16,23 +17,23 @@ import ./king_safety.bend as K
 type Layout is Data:
   Layout{pair: M.Pairing, owner: Bool, width: Nat}
 
-def position(layout: Layout, k: Nat, h: Nat) -> C.Position:
+def position(layout: Layout, k: Addr.Key, h: Nat) -> C.Position:
   match layout:
-    case Layout{pair, owner, _}: I.position(pair, owner, U32.from_nat(k), h)
+    case Layout{pair, owner, _}: I.position(pair, owner, Addr.low(k), h)
 
-def address(layout: Layout, k: Nat) -> Nat:
+def address(layout: Layout, k: Addr.Key) -> Addr.Key:
   match layout:
-    case Layout{_, _, width}: T.address(width, 1n, 0n, k)
+    case Layout{_, _, width}: T.address(width, Addr.one(), Addr.zero(), k)
 
-def key(layout: Layout, p: C.Position) -> Nat:
+def key(layout: Layout, p: C.Position) -> Addr.Key:
   match layout:
-    case Layout{pair, _, _}: U32.to_nat(I.address(I.key(pair, p)))
+    case Layout{pair, _, _}: Addr.small(I.address(I.key(pair, p)))
 
-def usable(layout: Layout, k: Nat, p: C.Position) -> Bool:
+def usable(layout: Layout, k: Addr.Key, p: C.Position) -> Bool:
   match layout:
-    case Layout{pair, _, _}: I.used(pair, U32.from_nat(k)) && Bool.not(W.single(W.pieces(p)))
+    case Layout{pair, _, _}: I.used(pair, Addr.low(k)) && Bool.not(W.single(W.pieces(p)))
 
-def enabled(+layout: Layout, +k: Nat) -> Bool:
+def enabled(+layout: Layout, +k: Addr.Key) -> Bool:
   usable(layout, k, position(layout, k, 0n))
 
 def stored(on: Bool, result: Unit -> L.WDL) -> L.WDL:
@@ -40,28 +41,28 @@ def stored(on: Bool, result: Unit -> L.WDL) -> L.WDL:
     case False{}: L.Draw{}
     case True{}: result(Unit{})
 
-def slot(+layout: Layout, f: Nat, h: Nat, +k: Nat) -> L.WDL:
+def slot(+layout: Layout, f: Nat, h: Nat, +k: Addr.Key) -> L.WDL:
   stored(enabled(layout, k), u => F.layer(f, position(layout, k, h)))
 
 def Valid(+layout: Layout, +f: Nat, +h: Nat, t: T.Table) -> Data:
   match layout:
-    case Layout{+pair, +owner, +width}: T.Good(slot(Layout{pair, owner, width}, f, h), width, 1n, 0n, t)
+    case Layout{+pair, +owner, +width}: T.Good(slot(Layout{pair, owner, width}, f, h), width, Addr.one(), Addr.zero(), t)
 
-def lookup(+layout: Layout, +f: Nat, +h: Nat, +t: T.Table, +k: Nat, valid: Valid(layout, f, h, t)) ->
+def lookup(+layout: Layout, +f: Nat, +h: Nat, +t: T.Table, +k: Addr.Key, valid: Valid(layout, f, h, t)) ->
     {T.read(t, k) == slot(layout, f, h, address(layout, k)) : L.WDL}:
   match layout:
-    case Layout{+pair, +owner, +width}: T.correct(slot(Layout{pair, owner, width}, f, h), width, 1n, 0n, t, k, valid)
+    case Layout{+pair, +owner, +width}: T.correct(slot(Layout{pair, owner, width}, f, h), width, Addr.one(), Addr.zero(), t, k, valid)
 
 def reclock_index(+pair: M.Pairing, +owner: Bool, +k: U32, +h: Nat) ->
     {G.clocked(I.position(pair, owner, k, 0n), h) == I.position(pair, owner, k, h) : C.Position}:
   match k:
     case U32{_}: {==}
 
-def reclock(+layout: Layout, +k: Nat, +h: Nat) -> {G.clocked(position(layout, k, 0n), h) == position(layout, k, h) : C.Position}:
+def reclock(+layout: Layout, +k: Addr.Key, +h: Nat) -> {G.clocked(position(layout, k, 0n), h) == position(layout, k, h) : C.Position}:
   match layout:
-    case Layout{+pair, +owner, _}: reclock_index(pair, owner, U32.from_nat(k), h)
+    case Layout{+pair, +owner, _}: reclock_index(pair, owner, Addr.low(k), h)
 
-def same_time(+p: C.Position, +layout: Layout, +k: Nat, +h: Nat,
+def same_time(+p: C.Position, +layout: Layout, +k: Addr.Key, +h: Nat,
               same: {G.clocked(p, 0n) == position(layout, k, 0n) : C.Position}) ->
     {G.clocked(p, h) == position(layout, k, h) : C.Position}:
   %G.clock_twice(p, 0n, h) : {_ == position(layout, k, h) : C.Position}
@@ -73,22 +74,22 @@ def same_time(+p: C.Position, +layout: Layout, +k: Nat, +h: Nat,
 # an address, and each capture stores the resolved lower-material result.
 type Edges is Data:
   End{}
-  Indexed{key: Nat, tail: Edges}
-  TwoKeys{a: Nat, b: Nat, tail: Edges}
-  ThreeKeys{a: Nat, b: Nat, c: Nat, tail: Edges}
-  FourKeys{a: Nat, b: Nat, c: Nat, d: Nat, tail: Edges}
+  Indexed{key: Addr.Key, tail: Edges}
+  TwoKeys{a: Addr.Key, b: Addr.Key, tail: Edges}
+  ThreeKeys{a: Addr.Key, b: Addr.Key, c: Addr.Key, tail: Edges}
+  FourKeys{a: Addr.Key, b: Addr.Key, c: Addr.Key, d: Addr.Key, tail: Edges}
   Fixed{v: L.WDL, tail: Edges}
   Other{p: C.Position, zero: Bool, tail: Edges}
 
 # Store up to four consecutive quiet destinations per allocation.
-def prepend(k: Nat, tail: Edges) -> Edges:
+def prepend(k: Addr.Key, tail: Edges) -> Edges:
   match tail:
     case Indexed{a, t}: TwoKeys{k, a, t}
     case TwoKeys{a, b, t}: ThreeKeys{k, a, b, t}
     case ThreeKeys{a, b, c, t}: FourKeys{k, a, b, c, t}
     case _: Indexed{k, tail}
 
-def quiet(+layout: Layout, +q: C.Position, +k: Nat, on: Bool,
+def quiet(+layout: Layout, +q: C.Position, +k: Addr.Key, on: Bool,
           eq: Maybe<&2, {G.clocked(q, 0n) == position(layout, address(layout, k), 0n) : C.Position}>, tail: Edges) -> Edges:
   match on eq:
     case True{} Some{_}: prepend(k, tail)
@@ -109,7 +110,7 @@ def edges(+layout: Layout, +cache: Lower.Cache, rows: E.Rows) -> Edges:
       +decoded = position(layout, a, 0n)
       quiet(layout, q, k, usable(layout, a, decoded), Three.same(G.clocked(q, 0n), decoded), edges(layout, cache, rest))
 
-def improve(prev: T.Table, k: Nat, acc: L.WDL) -> L.WDL:
+def improve(prev: T.Table, k: Addr.Key, acc: L.WDL) -> L.WDL:
   match acc:
     case L.Win{}: L.Win{}
     case other: L.better(other, L.flip(T.read(prev, k)))
@@ -120,7 +121,7 @@ def won(+v: L.WDL) -> {L.Win{} == L.better(L.Win{}, v) : L.WDL}:
     case L.Draw{}: {==}
     case L.Loss{}: {==}
 
-def improve_exact(+prev: T.Table, +k: Nat, +acc: L.WDL) -> {improve(prev, k, acc) == L.better(acc, L.flip(T.read(prev, k))) : L.WDL}:
+def improve_exact(+prev: T.Table, +k: Addr.Key, +acc: L.WDL) -> {improve(prev, k, acc) == L.better(acc, L.flip(T.read(prev, k))) : L.WDL}:
   match acc:
     case L.Win{}: won(L.flip(T.read(prev, k)))
     case L.Draw{}: {==}
@@ -138,7 +139,7 @@ def evaluate_with(~fallback: @+f:Nat -> @+p:C.Position -> L.WDL, +f: Nat, +h: Na
     case Fixed{v, tail}: evaluate_with(~fallback, f, h, prev, tail, L.better(acc, L.flip(v)))
     case Other{q, zero, tail}: evaluate_with(~fallback, f, h, prev, tail, L.better(acc, L.flip(fallback(f, G.clocked(q, C.next_clock(h, zero))))))
 
-def prepended_with(~fallback: @+f:Nat -> @+p:C.Position -> L.WDL, +f: Nat, +h: Nat, +prev: T.Table, +k: Nat, +tail: Edges, +acc: L.WDL) ->
+def prepended_with(~fallback: @+f:Nat -> @+p:C.Position -> L.WDL, +f: Nat, +h: Nat, +prev: T.Table, +k: Addr.Key, +tail: Edges, +acc: L.WDL) ->
     {evaluate_with(~fallback, f, h, prev, prepend(k, tail), acc) == evaluate_with(~fallback, f, h, prev, tail, improve(prev, k, acc)) : L.WDL}:
   match tail:
     case End{}: {==}
@@ -152,16 +153,16 @@ def prepended_with(~fallback: @+f:Nat -> @+p:C.Position -> L.WDL, +f: Nat, +h: N
 def evaluate(+f: Nat, +h: Nat, +prev: T.Table, rows: Edges, acc: L.WDL) -> L.WDL:
   evaluate_with(~F.layer, f, h, prev, rows, acc)
 
-def prepended(+f: Nat, +h: Nat, +prev: T.Table, +k: Nat, +tail: Edges, +acc: L.WDL) ->
+def prepended(+f: Nat, +h: Nat, +prev: T.Table, +k: Addr.Key, +tail: Edges, +acc: L.WDL) ->
     {evaluate(f, h, prev, prepend(k, tail), acc) == evaluate(f, h, prev, tail, improve(prev, k, acc)) : L.WDL}:
   prepended_with(~F.layer, f, h, prev, k, tail, acc)
 
-def active_slot(+layout: Layout, +k: Nat, +f: Nat, +h: Nat, yes: {enabled(layout, k) == True{} : Bool}) ->
+def active_slot(+layout: Layout, +k: Addr.Key, +f: Nat, +h: Nat, yes: {enabled(layout, k) == True{} : Bool}) ->
     {slot(layout, f, h, k) == F.layer(f, position(layout, k, h)) : L.WDL}:
   %Equal.sym(Bool, enabled(layout, k), True{}, yes) : {stored(_, u => F.layer(f, position(layout, k, h))) == F.layer(f, position(layout, k, h)) : L.WDL}
   {==}
 
-def quiet_value(+layout: Layout, +k: Nat, +q: C.Position, +f: Nat, +h: Nat, +prev: T.Table,
+def quiet_value(+layout: Layout, +k: Addr.Key, +q: C.Position, +f: Nat, +h: Nat, +prev: T.Table,
                 valid: Valid(layout, f, 1n+h, prev), yes: {enabled(layout, address(layout, k)) == True{} : Bool},
                 same: {G.clocked(q, 0n) == position(layout, address(layout, k), 0n) : C.Position}) ->
     {T.read(prev, k) == F.layer(f, G.clocked(q, 1n+h)) : L.WDL}:
@@ -170,7 +171,7 @@ def quiet_value(+layout: Layout, +k: Nat, +q: C.Position, +f: Nat, +h: Nat, +pre
   Equal.trans(L.WDL, T.read(prev, k), slot(layout, f, 1n+h, a), F.layer(f, position(layout, a, 1n+h)),
     lookup(layout, f, 1n+h, prev, k, valid), active_slot(layout, a, f, 1n+h, yes))
 
-def quiet_correct(+layout: Layout, +q: C.Position, +k: Nat, +on: Bool,
+def quiet_correct(+layout: Layout, +q: C.Position, +k: Addr.Key, +on: Bool,
     +eq: Maybe<&2, {G.clocked(q, 0n) == position(layout, address(layout, k), 0n) : C.Position}>,
     +tail: Edges, +acc: L.WDL, +f: Nat, +h: Nat, +prev: T.Table,
     yes: {enabled(layout, address(layout, k)) == on : Bool}, valid: Valid(layout, f, 1n+h, prev)) ->

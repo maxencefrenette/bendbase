@@ -1,4 +1,5 @@
 import Base
+import ./table_address.bend as Addr
 import ../laws/laws.bend as L
 import ../laws/material.bend as M
 import ../laws/move_rules.bend as C
@@ -25,22 +26,22 @@ def targets(ps: I.Pawns) -> List<&2, U32>:
       +ep = Pawn.target(I.white(id), I.square(id))
       List.filter.put(U32, ep, targets(rest), U32.is_ne(ep, 64))
 
-def planes(eps: List<&2, U32>, +id: U32, +w: Nat, +s: Layout.Layout, +cache: B.Stock, +prev: T.Table, b: B.Book) -> B.Book:
+def planes(eps: List<&2, U32>, +id: I.Slice, +w: Nat, +s: Layout.Layout, +cache: B.Stock, +prev: T.Table, b: B.Book) -> B.Book:
   match eps:
     case Nil{}: b
     case +ep <> rest:
       k = I.plane_key(id, ep)
-      t = Layers.sweep(w, 1n, 0n, w, s, ep, cache, 0n, prev)
+      t = Layers.sweep(w, Addr.one(), Addr.zero(), w, s, ep, cache, 0n, prev)
       planes(rest, id, w, s, cache, prev, B.insert(I.directory_width(id), k, B.Slice{w, s, ep, t}, b))
 
-def planes_good(+eps: List<&2, U32>, +id: U32, +w: Nat, +s: Layout.Layout, +cache: B.Stock, +prev: T.Table, +b: B.Book,
+def planes_good(+eps: List<&2, U32>, +id: I.Slice, +w: Nat, +s: Layout.Layout, +cache: B.Stock, +prev: T.Table, +b: B.Book,
                 +stock: B.Sound(cache), +valid: B.Valid(w, s, 64, 1n, prev), good: B.Good(b)) -> B.Good(planes(eps, id, w, s, cache, prev, b)):
   match eps:
     case Nil{}: good
     case +ep <> +rest:
       +k = I.plane_key(id, ep)
-      +e = {B.Slice{w, s, ep, Layers.sweep(w, 1n, 0n, w, s, ep, cache, 0n, prev)} : B.Entry}
-      proof = Layers.swept(w, 1n, 0n, w, s, ep, cache, 0n, prev, {==}, valid, stock)
+      +e = {B.Slice{w, s, ep, Layers.sweep(w, Addr.one(), Addr.zero(), w, s, ep, cache, 0n, prev)} : B.Entry}
+      proof = Layers.swept(w, Addr.one(), Addr.zero(), w, s, ep, cache, 0n, prev, {==}, valid, stock)
       planes_good(rest, id, w, s, cache, prev, B.insert(I.directory_width(id), k, e, b), stock, valid, B.inserted(I.directory_width(id), k, e, b, proof, good))
 
 def slice(+w: Nat, +gs: I.Groups, +ps: I.Pawns, +cache: B.Stock, b: B.Book) -> B.Book:
@@ -55,44 +56,56 @@ def slice_good(+w: Nat, +gs: I.Groups, +ps: I.Pawns, +cache: B.Stock, +b: B.Book
   planes_good(targets(ps), I.slice_id(I.tokens(gs, ps)), w, s, cache, Layers.previous(reuse, w, s, cache), b, stock,
     Layers.previous_good(reuse, w, s, cache, stock), good)
 
-def fill(ls: Plan.Layouts, +w: Nat, +gs: I.Groups, +lower: B.Book, +current: B.Book) -> B.Book:
-  match ls:
-    case Nil{}: current
-    case ps <> rest: fill(rest, w, gs, lower, slice(w, gs, ps, B.Stock{lower, current}, current))
+type Builder is Data:
+  Builder{width: Nat, groups: I.Groups, lower: B.Book}
 
-def filled(+ls: Plan.Layouts, +w: Nat, +gs: I.Groups, +lower: B.Book, +current: B.Book, +base: B.Good(lower), +good: B.Good(current)) ->
-    B.Good(fill(ls, w, gs, lower, current)):
-  match ls:
-    case Nil{}: good
-    case +ps <> +rest:
-      +cache = {B.Stock{lower, current} : B.Stock}
-      filled(rest, w, gs, lower, slice(w, gs, ps, cache, current), base, slice_good(w, gs, ps, cache, current, (base, good), good))
+def store_slice(ctx: Builder, ps: I.Pawns, current: B.Book) -> B.Book:
+  match ctx:
+    case Builder{w, gs, lower}:
+      +b = {current : B.Book}
+      slice(w, gs, ps, B.Stock{lower, b}, b)
 
-# A push reduces the total distance to promotion. Finish one distance at a
-# time so the list of unbuilt slices never spans the whole four-pawn layout.
-def distances(n: Nat, +total: U32, +ps: Plan.Patterns, +w: Nat, +gs: I.Groups, +lower: B.Book, current: B.Book) -> B.Book:
+def fill(+ws: List<&2, Bool>, options: Plan.Choices, placed: I.Pawns, ctx: Builder, current: B.Book) -> B.Book:
+  Plan.walk(~B.Book, ~Builder, ~store_slice, ws, options, placed, ctx, current)
+
+def filled(+ws: List<&2, Bool>, +options: Plan.Choices, +placed: I.Pawns, +w: Nat, +gs: I.Groups,
+           +lower: B.Book, +current: B.Book, +base: B.Good(lower), +good: B.Good(current)) ->
+    B.Good(fill(ws, options, placed, Builder{w, gs, lower}, current)):
+  match ws:
+    case Nil{}: slice_good(w, gs, placed, B.Stock{lower, current}, current, (base, good), good)
+    case +color <> +rest:
+      match options:
+        case Nil{}: good
+        case Plan.Pick{+id, +left} <> +tail:
+          +next = {id <> placed : I.Pawns}
+          +opts = Plan.choices(rest, left, next)
+          updated = fill(rest, opts, next, Builder{w, gs, lower}, current)
+          valid = filled(rest, opts, next, w, gs, lower, current, base, good)
+          filled(color <> rest, tail, placed, w, gs, lower, updated, base, valid)
+
+def distances(n: Nat, +total: Nat, +ws: List<&2, Bool>, +ctx: Builder, current: B.Book) -> B.Book:
   match n:
     case 0n: current
-    case 1n+j:
-      distances(j, U32.inc(total), ps, w, gs, lower, fill(Plan.layer(ps, total, []), w, gs, lower, current))
+    case 1n+j: distances(j, 1n+total, ws, ctx, fill(ws, Plan.choices(ws, total, []), [], ctx, current))
 
-def distances_good(+n: Nat, +total: U32, +ps: Plan.Patterns, +w: Nat, +gs: I.Groups, +lower: B.Book, +current: B.Book,
-                   +base: B.Good(lower), good: B.Good(current)) -> B.Good(distances(n, total, ps, w, gs, lower, current)):
+def distances_good(+n: Nat, +total: Nat, +ws: List<&2, Bool>, +w: Nat, +gs: I.Groups, +lower: B.Book, +current: B.Book,
+                   +base: B.Good(lower), good: B.Good(current)) -> B.Good(distances(n, total, ws, Builder{w, gs, lower}, current)):
   match n:
     case 0n: good
     case 1n++j:
-      +ls = Plan.layer(ps, total, [])
-      distances_good(j, U32.inc(total), ps, w, gs, lower, fill(ls, w, gs, lower, current), base, filled(ls, w, gs, lower, current, base, good))
+      +options = Plan.choices(ws, total, [])
+      distances_good(j, 1n+total, ws, w, gs, lower, fill(ws, options, [], Builder{w, gs, lower}, current), base,
+        filled(ws, options, [], w, gs, lower, current, base, good))
 
 def side(limit: Nat, +c: M.Class, +first_white: Bool, lower: B.Book) -> B.Book:
   +gs = I.groups(c, first_white)
   +n = Plan.pawns(c)
-  distances(Plan.distance_count(n), U32.from_nat(n), Plan.patterns(Plan.colors(c, first_white)), Nat.min(limit, I.width(gs)), gs, lower, B.Empty{})
+  distances(Plan.distance_count(n), n, Plan.colors(c, first_white), Builder{Nat.min(limit, I.width(gs)), gs, lower}, B.Empty{})
 
 def side_good(+limit: Nat, +c: M.Class, +first_white: Bool, +lower: B.Book, good: B.Good(lower)) -> B.Good(side(limit, c, first_white, lower)):
   +gs = I.groups(c, first_white)
   +n = Plan.pawns(c)
-  distances_good(Plan.distance_count(n), U32.from_nat(n), Plan.patterns(Plan.colors(c, first_white)), Nat.min(limit, I.width(gs)), gs, lower, B.Empty{}, good, Unit{})
+  distances_good(Plan.distance_count(n), n, Plan.colors(c, first_white), Nat.min(limit, I.width(gs)), gs, lower, B.Empty{}, good, Unit{})
 
 def symmetric(c: M.Class) -> Bool:
   match c:

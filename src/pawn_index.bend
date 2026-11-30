@@ -95,22 +95,20 @@ def second_ep(layout: Layout) -> U32:
     case WithPawn{_, _, w, s}: target(w, s)
     case _: 64
 
-# Four non-kings need only their colored tokens to identify the slice.
+# Smaller tables distinguish lone men and pairs. All grouped tables use
+# the same multiset of colored officer kinds and fixed pawn squares.
 type Men is Data:
   Empty{}
   One{w: Bool, square: U32, kind: C.KindOfMan}
   Two{w: Bool, square: U32, kind: C.KindOfMan, v: Bool, other: U32, second: C.KindOfMan}
-  Three{w: Bool, square: U32, kind: C.KindOfMan, v: Bool, other: U32, second: C.KindOfMan, u: Bool, last: U32, third: C.KindOfMan}
-  Four{a: U32, b: U32, c: U32, d: U32}
-  Many{}
+  Grouped{tokens: List<&2, U32>}
 
 def add(w: Bool, s: U32, k: C.KindOfMan, men: Men) -> Men:
   match men:
     case Empty{}: One{w, s, k}
     case One{v, d, j}: Two{w, s, k, v, d, j}
-    case Two{v, d, j, u, e, l}: Three{w, s, k, v, d, j, u, e, l}
-    case Three{v, d, j, u, e, l, t, f, m}: Four{token(w, s, k), token(v, d, j), token(u, e, l), token(t, f, m)}
-    case _: Many{}
+    case Two{v, d, j, u, e, l}: Grouped{[token(w, s, k), token(v, d, j), token(u, e, l)]}
+    case Grouped{xs}: Grouped{token(w, s, k) <> xs}
 
 def men(b: C.Board, +s: U32) -> Men:
   match b:

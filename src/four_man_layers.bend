@@ -1,4 +1,5 @@
 import Base
+import ./table_address.bend as Addr
 import ../laws/laws.bend as L
 import ../laws/move_rules.bend as C
 import ./four_man_graph.bend as D
@@ -23,19 +24,19 @@ def describe(+layout: D.Layout, cache: Lower.Cache, +p: C.Position, +xs: E.Rows)
   +empty = L.no_moves(xs)
   Vertex{Bool.not(empty), L.in_check(p) && empty, D.edges(layout, cache, xs)}
 
-def vertex(+layout: D.Layout, cache: Lower.Cache, +k: Nat, on: Bool) -> Graph:
+def vertex(+layout: D.Layout, cache: Lower.Cache, +k: Addr.Key, on: Bool) -> Graph:
   match on:
     case False{}: Outside{}
     case True{}:
       +p = D.position(layout, k, 0n)
       describe(layout, cache, p, V.moves(p))
 
-def graph(n: Nat, +bit: Nat, +prefix: Nat, +layout: D.Layout, +cache: Lower.Cache) -> Graph:
+def graph(n: Nat, +bit: Addr.Key, +prefix: Addr.Key, +layout: D.Layout, +cache: Lower.Cache) -> Graph:
   match n:
     case 0n: vertex(layout, cache, prefix, D.enabled(layout, prefix))
     case 1n++d:
-      +next = Nat.add(bit, bit)
-      a b = graph(d, next, prefix, layout, cache) graph(d, next, Nat.add(prefix, bit), layout, cache)
+      +next = Addr.double(bit)
+      a b = graph(d, next, prefix, layout, cache) graph(d, next, Addr.combine(prefix, bit), layout, cache)
       Partition{a, b}
 
 def node(f: Nat, +h: Nat, prev: T.Table, on: Bool, mate: Bool, edges: D.Edges) -> L.WDL:
@@ -57,7 +58,7 @@ def layers(+plies: Nat, +h: Nat, +g: Graph) -> T.Table:
     case 1n++f: sweep(1n+f, h, layers(f, 1n+h, g), g)
 
 def generate(+width: Nat, +layout: D.Layout, cache: Lower.Cache, plies: Nat, h: Nat) -> T.Table:
-  layers(plies, h, graph(width, 1n, 0n, layout, cache))
+  layers(plies, h, graph(width, Addr.one(), Addr.zero(), layout, cache))
 
 def Previous(f: Nat, +layout: D.Layout, +h: Nat, prev: T.Table) -> Data:
   match f:
@@ -69,11 +70,11 @@ def not_true(+x: Bool, ok: {Bool.not(x) == True{} : Bool}) -> {x == False{} : Bo
     case False{}: {==}
     case True{}: Equal.sym(Bool, False{}, True{}, ok)
 
-def large(+layout: D.Layout, +k: Nat, yes: {D.enabled(layout, k) == True{} : Bool}) ->
+def large(+layout: D.Layout, +k: Addr.Key, yes: {D.enabled(layout, k) == True{} : Bool}) ->
     {W.single(W.pieces(D.position(layout, k, 0n))) == False{} : Bool}:
   match layout:
     case D.Layout{+pair, +owner, width}:
-      +index = U32.from_nat(k)
+      +index = Addr.low(k)
       +s = W.single(W.pieces(I.position(pair, owner, index, 0n)))
       not_true(s, K.and_right(I.used(pair, index), Bool.not(s), yes))
 
@@ -118,7 +119,7 @@ def node_correct(+f: Nat, +h: Nat, +layout: D.Layout, +cache: Lower.Cache, +p: C
       %eq : {Three.select_score(on, Nat.is_lt(h, 100n), mate, u => result) == V.select(Bool.not(_), q, u => F.fold(n, V.moves(q), L.Loss{})) : L.WDL}
       Three.select_correct(on, Nat.is_lt(h, 100n), mate, q, result, F.fold(n, V.moves(q), L.Loss{}), Three.terminal_clock(p, h, empty, eq), steps)
 
-def vertex_correct(+on: Bool, +layout: D.Layout, +cache: Lower.Cache, +k: Nat, +f: Nat, +h: Nat, +prev: T.Table,
+def vertex_correct(+on: Bool, +layout: D.Layout, +cache: Lower.Cache, +k: Addr.Key, +f: Nat, +h: Nat, +prev: T.Table,
                    +yes: {D.enabled(layout, k) == on : Bool}, valid: Previous(f, layout, h, prev), good: Lower.Good(cache)) ->
     {sweep(f, h, prev, vertex(layout, cache, k, on)) == T.Uniform{D.slot(layout, f, h, k)} : T.Table}:
   match on:
@@ -138,14 +139,14 @@ def vertex_correct(+on: Bool, +layout: D.Layout, +cache: Lower.Cache, +k: Nat, +
       Equal.cong(L.WDL, T.Table, v => T.Uniform{v}, node(f, h, prev, Bool.not(L.no_moves(xs)), L.in_check(p) && L.no_moves(xs), D.edges(layout, cache, xs)),
         F.layer(f, q), node_correct(f, h, layout, cache, p, xs, prev, big, G.fast_moves(p, h, 64n), valid, good))
 
-def swept(+n: Nat, +bit: Nat, +prefix: Nat, +layout: D.Layout, +cache: Lower.Cache, +f: Nat, +h: Nat, +prev: T.Table,
+def swept(+n: Nat, +bit: Addr.Key, +prefix: Addr.Key, +layout: D.Layout, +cache: Lower.Cache, +f: Nat, +h: Nat, +prev: T.Table,
           +valid: Previous(f, layout, h, prev), +good: Lower.Good(cache)) ->
     T.Good(D.slot(layout, f, h), n, bit, prefix, sweep(f, h, prev, graph(n, bit, prefix, layout, cache))):
   match n:
     case 0n: vertex_correct(D.enabled(layout, prefix), layout, cache, prefix, f, h, prev, {==}, valid, good)
     case 1n++d:
-      +next = Nat.add(bit, bit)
-      +right = Nat.add(prefix, bit)
+      +next = Addr.double(bit)
+      +right = Addr.combine(prefix, bit)
       T.children(D.slot(layout, f, h), d, bit, prefix,
         sweep(f, h, prev, graph(d, next, prefix, layout, cache)), sweep(f, h, prev, graph(d, next, right, layout, cache)),
         swept(d, next, prefix, layout, cache, f, h, prev, valid, good), swept(d, next, right, layout, cache, f, h, prev, valid, good))
@@ -153,7 +154,7 @@ def swept(+n: Nat, +bit: Nat, +prefix: Nat, +layout: D.Layout, +cache: Lower.Cac
 def iterated(+plies: Nat, +h: Nat, +width: Nat, +pair: M.Pairing, +owner: Bool, +cache: Lower.Cache, +good: Lower.Good(cache)) ->
     D.Valid(D.Layout{pair, owner, width}, plies, h, generate(width, D.Layout{pair, owner, width}, cache, plies, h)):
   match plies:
-    case 0n: swept(width, 1n, 0n, D.Layout{pair, owner, width}, cache, 0n, h, T.Uniform{L.Draw{}}, Unit{}, good)
+    case 0n: swept(width, Addr.one(), Addr.zero(), D.Layout{pair, owner, width}, cache, 0n, h, T.Uniform{L.Draw{}}, Unit{}, good)
     case 1n++f:
       +layout = {D.Layout{pair, owner, width} : D.Layout}
-      swept(width, 1n, 0n, layout, cache, 1n+f, h, generate(width, layout, cache, f, 1n+h), iterated(f, 1n+h, width, pair, owner, cache, good), good)
+      swept(width, Addr.one(), Addr.zero(), layout, cache, 1n+f, h, generate(width, layout, cache, f, 1n+h), iterated(f, 1n+h, width, pair, owner, cache, good), good)

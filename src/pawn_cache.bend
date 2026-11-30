@@ -1,4 +1,5 @@
 import Base
+import ./table_address.bend as Addr
 import ../laws/laws.bend as L
 import ../laws/move_rules.bend as C
 import ./pawn_index.bend as I
@@ -16,46 +17,46 @@ import ./three_man_graph.bend as G
 import ./material_weight.bend as W
 import ./wdl_trie.bend as T
 
-def slot(+layout: Plane.Layout, ep: U32, h: Nat, +k: Nat) -> L.WDL:
+def slot(+layout: Plane.Layout, ep: U32, h: Nat, +k: Addr.Key) -> L.WDL:
   D.stored(Plane.enabled(layout, k), u => V.value(Plane.position(layout, k, ep, h)))
 
 def Valid(width: Nat, +layout: Plane.Layout, +ep: U32, +h: Nat, t: T.Table) -> Data:
-  T.Good(slot(layout, ep, h), width, 1n, 0n, t)
+  T.Good(slot(layout, ep, h), width, Addr.one(), Addr.zero(), t)
 
-def active(+layout: Plane.Layout, +ep: U32, +h: Nat, +k: Nat, yes: {Plane.enabled(layout, k) == True{} : Bool}) ->
+def active(+layout: Plane.Layout, +ep: U32, +h: Nat, +k: Addr.Key, yes: {Plane.enabled(layout, k) == True{} : Bool}) ->
     {slot(layout, ep, h, k) == V.value(Plane.position(layout, k, ep, h)) : L.WDL}:
   %Equal.sym(Bool, Plane.enabled(layout, k), True{}, yes) : {D.stored(_, u => V.value(Plane.position(layout, k, ep, h))) == V.value(Plane.position(layout, k, ep, h)) : L.WDL}
   {==}
 
-def hit(+w: Nat, +s: Plane.Layout, +ep: U32, +t: T.Table, +p: C.Position, +k: Nat, on: Bool,
-        same: Maybe<&2, {p == Plane.position(s, T.address(w, 1n, 0n, k), ep, 0n) : C.Position}>) -> L.WDL:
+def hit(+w: Nat, +s: Plane.Layout, +ep: U32, +t: T.Table, +p: C.Position, +k: Addr.Key, on: Bool,
+        same: Maybe<&2, {p == Plane.position(s, T.address(w, Addr.one(), Addr.zero(), k), ep, 0n) : C.Position}>) -> L.WDL:
   match on same:
     case True{} Some{_}: T.read(t, k)
     case _ _: V.value(p)
 
-def hit_correct(+w: Nat, +s: Plane.Layout, +ep: U32, +t: T.Table, +p: C.Position, +k: Nat, +on: Bool,
-    +same: Maybe<&2, {p == Plane.position(s, T.address(w, 1n, 0n, k), ep, 0n) : C.Position}>,
-    yes: {Plane.enabled(s, T.address(w, 1n, 0n, k)) == on : Bool}, valid: Valid(w, s, ep, 0n, t)) ->
+def hit_correct(+w: Nat, +s: Plane.Layout, +ep: U32, +t: T.Table, +p: C.Position, +k: Addr.Key, +on: Bool,
+    +same: Maybe<&2, {p == Plane.position(s, T.address(w, Addr.one(), Addr.zero(), k), ep, 0n) : C.Position}>,
+    yes: {Plane.enabled(s, T.address(w, Addr.one(), Addr.zero(), k)) == on : Bool}, valid: Valid(w, s, ep, 0n, t)) ->
     {hit(w, s, ep, t, p, k, on, same) == V.value(p) : L.WDL}:
   match on same:
     case True{} Some{eq}:
-      +a = T.address(w, 1n, 0n, k)
+      +a = T.address(w, Addr.one(), Addr.zero(), k)
       %Equal.sym(C.Position, p, Plane.position(s, a, ep, 0n), eq) : {T.read(t, k) == V.value(_) : L.WDL}
       Equal.trans(L.WDL, T.read(t, k), slot(s, ep, 0n, a), V.value(Plane.position(s, a, ep, 0n)),
-        T.correct(slot(s, ep, 0n), w, 1n, 0n, t, k, valid), active(s, ep, 0n, a, yes))
+        T.correct(slot(s, ep, 0n), w, Addr.one(), Addr.zero(), t, k, valid), active(s, ep, 0n, a, yes))
     case True{} None{}: {==}
     case False{} _: {==}
 
 def read_plane(+w: Nat, +s: Plane.Layout, +ep: U32, t: T.Table, +p: C.Position) -> L.WDL:
   +k = Plane.key(s, p)
-  +a = T.address(w, 1n, 0n, k)
+  +a = T.address(w, Addr.one(), Addr.zero(), k)
   +decoded = Plane.position(s, a, ep, 0n)
   hit(w, s, ep, t, p, k, Plane.usable(s, a, decoded), Index.same(p, decoded))
 
 def plane_correct(+w: Nat, +s: Plane.Layout, +ep: U32, +t: T.Table, +p: C.Position, good: Valid(w, s, ep, 0n, t)) ->
     {read_plane(w, s, ep, t, p) == V.value(p) : L.WDL}:
   +k = Plane.key(s, p)
-  +a = T.address(w, 1n, 0n, k)
+  +a = T.address(w, Addr.one(), Addr.zero(), k)
   hit_correct(w, s, ep, t, p, k, Plane.enabled(s, a), Index.same(p, Plane.position(s, a, ep, 0n)), {==}, good)
 
 # The directory contains fixed-pawn slices and the pawnless promotion tables.
@@ -177,31 +178,31 @@ def linked(+high: Bool, +changed: Book, +other: Book, a: Good(changed), b: Good(
     case False{}: (a, b)
     case True{}: (b, a)
 
-def insert(n: Nat, +k: U32, e: Entry, +b: Book) -> Book:
+def insert(n: Nat, +k: Addr.Key, e: Entry, +b: Book) -> Book:
   match n:
     case 0n: Leaf{e}
     case 1n+d:
-      +high = Index.bit(k, 1)
-      link(high, insert(d, U32.shr(k), e, branch(high, b)), branch(Bool.not(high), b))
+      +high = Addr.odd(k)
+      link(high, insert(d, Addr.half(k), e, branch(high, b)), branch(Bool.not(high), b))
 
-def inserted(+n: Nat, +k: U32, +e: Entry, +b: Book, valid: ValidEntry(e), +good: Good(b)) -> Good(insert(n, k, e, b)):
+def inserted(+n: Nat, +k: Addr.Key, +e: Entry, +b: Book, valid: ValidEntry(e), +good: Good(b)) -> Good(insert(n, k, e, b)):
   match n:
     case 0n: valid
     case 1n++d:
-      +high = Index.bit(k, 1)
-      linked(high, insert(d, U32.shr(k), e, branch(high, b)), branch(Bool.not(high), b),
-        inserted(d, U32.shr(k), e, branch(high, b), valid, branch_good(high, b, good)), branch_good(Bool.not(high), b, good))
+      +high = Addr.odd(k)
+      linked(high, insert(d, Addr.half(k), e, branch(high, b)), branch(Bool.not(high), b),
+        inserted(d, Addr.half(k), e, branch(high, b), valid, branch_good(high, b, good)), branch_good(Bool.not(high), b, good))
 
 def find_side(high: Bool, left: Unit -> Maybe<&2, Entry>, right: Unit -> Maybe<&2, Entry>) -> Maybe<&2, Entry>:
   match high:
     case False{}: left(Unit{})
     case True{}: right(Unit{})
 
-def find(b: Book, +k: U32) -> Maybe<&2, Entry>:
+def find(b: Book, +k: Addr.Key) -> Maybe<&2, Entry>:
   match b:
     case Empty{}: None{}
     case Leaf{e}: Some{e}
-    case Branch{l, r}: find_side(Index.bit(k, 1), x => find(l, U32.shr(k)), x => find(r, U32.shr(k)))
+    case Branch{l, r}: find_side(Addr.odd(k), x => find(l, Addr.half(k)), x => find(r, Addr.half(k)))
 
 def Found(m: Maybe<&2, Entry>) -> Data:
   match m:
@@ -214,13 +215,13 @@ def found_side(+high: Bool, left: Unit -> Maybe<&2, Entry>, right: Unit -> Maybe
     case False{}: a
     case True{}: b
 
-def found(+b: Book, +k: U32, good: Good(b)) -> Found(find(b, k)):
+def found(+b: Book, +k: Addr.Key, good: Good(b)) -> Found(find(b, k)):
   match b:
     case Empty{}: Unit{}
     case Leaf{e}: good
     case Branch{+l, +r}:
       (a, c) = good
-      found_side(Index.bit(k, 1), x => find(l, U32.shr(k)), x => find(r, U32.shr(k)), found(l, U32.shr(k), a), found(r, U32.shr(k), c))
+      found_side(Addr.odd(k), x => find(l, Addr.half(k)), x => find(r, Addr.half(k)), found(l, Addr.half(k), a), found(r, Addr.half(k), c))
 
 # Keep the layout bits and select the ordinary en passant value at each leaf.
 def leaf(m: Maybe<&2, Entry>) -> Book:
@@ -235,32 +236,32 @@ def leaf_good(+m: Maybe<&2, Entry>, good: Found(m)) -> Good(leaf(m)):
 
 def roots(n: Nat, b: Book) -> Book:
   match n b:
-    case 0n b: leaf(find(b, 64))
+    case 0n b: leaf(find(b, Addr.small(64)))
     case 1n+_ Empty{}: Empty{}
     case 1n+_ Leaf{e}: Leaf{e}
     case 1n++d Branch{l, r}: Branch{roots(d, l), roots(d, r)}
 
 def roots_good(+n: Nat, +b: Book, good: Good(b)) -> Good(roots(n, b)):
   match n b:
-    case 0n +b: leaf_good(find(b, 64), found(b, 64, good))
+    case 0n +b: leaf_good(find(b, Addr.small(64)), found(b, Addr.small(64), good))
     case 1n+_ Empty{}: Unit{}
     case 1n+_ Leaf{e}: good
     case 1n++d Branch{+l, +r}:
       (lg, rg) = good
       (roots_good(d, l, lg), roots_good(d, r, rg))
 
-def slice_key(s: I.Layout, ep: U32) -> U32:
-  U32.or(I.id(s), U32.shln(ep, 16n))
+def slice_key(s: I.Layout, ep: U32) -> Addr.Key:
+  Addr.small(U32.or(I.id(s), U32.shln(ep, 16n)))
 
-def pair_key(a: A.Pairing) -> U32:
+def pair_key(a: A.Pairing) -> Addr.Key:
   match a:
-    case A.Together{x, y}: U32.or(8388624, U32.or(U32.shln(A.piece_id(x), 2n), A.piece_id(y)))
-    case A.Apart{x, y}: U32.or(8388640, U32.or(U32.shln(A.piece_id(x), 2n), A.piece_id(y)))
+    case A.Together{x, y}: Addr.small(U32.or(8388624, U32.or(U32.shln(A.piece_id(x), 2n), A.piece_id(y))))
+    case A.Apart{x, y}: Addr.small(U32.or(8388640, U32.or(U32.shln(A.piece_id(x), 2n), A.piece_id(y))))
 
-def single_key(x: A.Piece) -> U32:
-  U32.or(8388608, A.piece_id(x))
+def single_key(x: A.Piece) -> Addr.Key:
+  Addr.small(U32.or(8388608, A.piece_id(x)))
 
-def men_key(m: I.Men, ep: U32) -> U32:
+def men_key(m: I.Men, ep: U32) -> Addr.Key:
   match m:
     case I.One{w, s, C.Pawn{}}: slice_key(I.Solo{w, s}, ep)
     case I.One{_, _, k}: single_key(A.officer(k))
@@ -268,11 +269,10 @@ def men_key(m: I.Men, ep: U32) -> U32:
     case I.Two{w, s, C.Pawn{}, v, _, k}: slice_key(I.WithPiece{w, s, v, A.officer(k)}, ep)
     case I.Two{w, _, k, v, d, C.Pawn{}}: slice_key(I.WithPiece{v, d, w, A.officer(k)}, ep)
     case I.Two{w, _, k, v, _, j}: pair_key(A.pairing(Bool.not(Bool.xor(w, v)), A.officer(k), A.officer(j)))
-    case I.Three{w, s, k, v, d, j, u, e, l}: Grouped.plane_key(Grouped.triple_id(I.token(w, s, k), I.token(v, d, j), I.token(u, e, l)), ep)
-    case I.Four{a, b, c, d}: Grouped.plane_key(Grouped.quad_id(a, b, c, d), ep)
-    case _: 16777215
+    case I.Grouped{xs}: Grouped.plane_key(Grouped.slice_id(xs), ep)
+    case I.Empty{}: Addr.small(16777215)
 
-def key(p: C.Position) -> U32:
+def key(p: C.Position) -> Addr.Key:
   match p:
     case C.Pos{b, _, _, ep, _}: men_key(I.men(b, 0), ep)
 
@@ -287,10 +287,10 @@ def entry_correct(+m: Maybe<&2, Entry>, +p: C.Position, miss: Unit -> L.WDL, zer
     case Some{+e}: read_correct(e, p, zero, good)
     case None{}: exact
 
-def lookup(current: Book, lower: Book, +k: U32, +p: C.Position) -> L.WDL:
+def lookup(current: Book, lower: Book, +k: Addr.Key, +p: C.Position) -> L.WDL:
   from_entry(find(current, k), p, u => from_entry(find(lower, k), p, v => V.value(p)))
 
-def correct(+current: Book, +lower: Book, +k: U32, +p: C.Position, +zero: {C.clock(p) == 0n : Nat}, a: Good(current), b: Good(lower)) ->
+def correct(+current: Book, +lower: Book, +k: Addr.Key, +p: C.Position, +zero: {C.clock(p) == 0n : Nat}, a: Good(current), b: Good(lower)) ->
     {lookup(current, lower, k, p) == V.value(p) : L.WDL}:
   entry_correct(find(current, k), p, u => from_entry(find(lower, k), p, v => V.value(p)), zero, found(current, k, a),
     entry_correct(find(lower, k), p, v => V.value(p), zero, found(lower, k, b), {==}))

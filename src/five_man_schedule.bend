@@ -1,9 +1,6 @@
 import Base
 import ../laws/material.bend as M
-import ../laws/move_rules.bend as C
-import ./bare_board.bend as Bare
 import ./four_man_material.bend as A
-import ./material_family.bend as Family
 import ./five_man_index.bend as I
 import ./pawn_index.bend as Pawn
 import ./pawn_schedule.bend as Small
@@ -14,62 +11,83 @@ def pawns(c: M.Class) -> Nat:
   match c:
     case M.Versus{M.Army{_, _, _, _, p}, M.Army{_, _, _, _, q}}: Nat.add(p, q)
 
-# A capture removes a man. A promotion replaces a pawn with an officer of
-# the same color. Enumerate these choices before canonicalizing either army.
-def promoted(xs: List<&2, A.Piece>, +w: Bool, +c: M.Class, tail: Classes) -> Classes:
-  match xs:
-    case Nil{}: tail
-    case x <> rest: Family.put(w, A.Officer{x}, c) <> promoted(rest, w, c, tail)
+# A side may lose native officers or gain them by spending its pawns.
+# Choose the final counts directly, so identical pawns do not generate
+# the same promoted army once for every order of promotions.
+type Holdings is Data:
+  Holding{army: M.Side, pawns_left: Nat}
 
-def alternatives(+w: Bool, x: A.Partner, +c: M.Class, tail: Classes) -> Classes:
-  match x:
-    case A.Officer{p}: c <> Family.put(w, A.Officer{p}, c) <> tail
-    case A.Pawn{}: c <> Family.put(w, A.Pawn{}, c) <> promoted(Small.officers(), w, c, tail)
+def set_officer(x: A.Piece, number: Nat, army: M.Side) -> M.Side:
+  match x army:
+    case A.Queen{} M.Army{_, r, b, n, p}: M.Army{number, r, b, n, p}
+    case A.Rook{} M.Army{q, _, b, n, p}: M.Army{q, number, b, n, p}
+    case A.Bishop{} M.Army{q, r, _, n, p}: M.Army{q, r, number, n, p}
+    case A.Knight{} M.Army{q, r, b, _, p}: M.Army{q, r, b, number, p}
 
-def extend(+w: Bool, +x: A.Partner, cs: Classes) -> Classes:
-  match cs:
-    case Nil{}: []
-    case c <> rest: alternatives(w, x, c, extend(w, x, rest))
-
-def expand(r: Family.Removal, children: M.Class -> Classes) -> Classes:
-  match r:
-    case Family.Empty{}: [Bare.material()]
-    case Family.Take{w, x, rest}: extend(w, x, children(rest))
-
-def descendants(n: Nat, c: M.Class) -> Classes:
+def counts(n: Nat, +kind: A.Piece, +native: Nat, +army: M.Side, +pawns_left: Nat, tail: List<&2, Holdings>) -> List<&2, Holdings>:
   match n:
-    case 0n: [Bare.material()]
-    case 1n+j: expand(Family.remove(c), descendants(j))
+    case 0n: tail
+    case 1n++j:
+      Holding{set_officer(kind, j, army), Nat.sub(pawns_left, Nat.sub(j, native))} <> counts(j, kind, native, army, pawns_left, tail)
 
-# Smaller tables precede their parents. At equal material size, a promoted
-# class has fewer pawns and is solved first.
-def insert_at(same: Bool, before: Bool, +c: M.Class, +a: M.Class, +rest: Classes, later: Unit -> Classes) -> Classes:
-  match same before:
-    case True{} _: a <> rest
-    case False{} True{}: c <> a <> rest
-    case False{} False{}: a <> later(Unit{})
+def officers(+kind: A.Piece, +native: Nat, xs: List<&2, Holdings>) -> List<&2, Holdings>:
+  match xs:
+    case Nil{}: []
+    case Holding{army, +p} <> rest:
+      counts(1n+Nat.add(native, p), kind, native, army, p, officers(kind, native, rest))
 
-def insert(+c: M.Class, cs: Classes) -> Classes:
-  match cs:
-    case Nil{}: [c]
-    case +a <> +rest:
-      cmp = M.then_cmp(Nat.cmp(M.piece_count(c), M.piece_count(a)), Nat.cmp(pawns(c), pawns(a)))
-      insert_at(A.same(c, a), Cmp.is_lt(cmp), c, a, rest, u => insert(c, rest))
+def pawn_counts(n: Nat, +army: M.Side, tail: List<&2, M.Side>) -> List<&2, M.Side>:
+  match n army:
+    case 0n _: tail
+    case 1n++j M.Army{+q, +r, +b, +k, _}: M.Army{q, r, b, k, j} <> pawn_counts(j, M.Army{q, r, b, k, 0n}, tail)
 
-def include(skip: Bool, c: M.Class, acc: Classes) -> Classes:
-  match skip:
-    case True{}: acc
-    case False{}: insert(c, acc)
+def finish(xs: List<&2, Holdings>) -> List<&2, M.Side>:
+  match xs:
+    case Nil{}: []
+    case Holding{army, p} <> rest: pawn_counts(1n+p, army, finish(rest))
 
-def ordered(cs: Classes, +root: M.Class, acc: Classes) -> Classes:
-  match cs:
-    case Nil{}: acc
-    case c <> rest:
-      +a = M.canonical(c)
-      ordered(rest, root, include(A.same(a, root) || Nat.is_eq(M.piece_count(a), 2n), a, acc))
+def armies(side: M.Side) -> List<&2, M.Side>:
+  match side:
+    case M.Army{q, r, b, n, p}:
+      start = {[Holding{M.Army{0n, 0n, 0n, 0n, 0n}, p}] : List<&2, Holdings>}
+      finish(officers(A.Knight{}, n, officers(A.Bishop{}, b, officers(A.Rook{}, r, officers(A.Queen{}, q, start)))))
 
-def dependencies(+c: M.Class) -> Classes:
-  ordered(descendants(Nat.sub(M.piece_count(c), 2n), c), M.canonical(c), [])
+def reachable(source: M.Side, dest: M.Side) -> Bool:
+  match source dest:
+    case M.Army{q, r, b, n, p} M.Army{x, y, z, k, left}:
+      spent = (left + Nat.sub(x, q) + Nat.sub(y, r) + Nat.sub(z, b) + Nat.sub(k, n) : Nat)
+      Nat.is_le(spent, p)
+
+def reversed(root: M.Class, a: M.Side, b: M.Side) -> Bool:
+  match root:
+    case M.Versus{x, y}: reachable(x, b) && reachable(y, a)
+
+def opponents(+a: M.Side, bs: List<&2, M.Side>, +root: M.Class, tail: Classes) -> Classes:
+  match bs:
+    case Nil{}: tail
+    case +b <> rest:
+      +swap = Cmp.is_lt(M.order(a, b))
+      +c = M.orient(swap, a, b)
+      skip = (swap && reversed(root, a, b)) || Nat.is_eq(M.piece_count(c), 2n) || A.same(c, root)
+      List.filter.put(M.Class, c, opponents(a, rest, root, tail), Bool.not(skip))
+
+def pairs(xs: List<&2, M.Side>, +ys: List<&2, M.Side>, +root: M.Class) -> Classes:
+  match xs:
+    case Nil{}: []
+    case a <> rest: opponents(a, ys, root, pairs(rest, ys, root))
+
+# Captures reduce size. Same-size promotions always reduce the pawn count.
+def precedes(left: M.Class, right: M.Class) -> Bool:
+  +a = {left : M.Class}
+  +b = {right : M.Class}
+  Cmp.is_le(M.then_cmp(Nat.cmp(M.piece_count(a), M.piece_count(b)), Nat.cmp(pawns(a), pawns(b))))
+
+def ordered(root: M.Class) -> Classes:
+  match root:
+    case M.Versus{+a, +b}:
+      List.sort(~M.Class, ~precedes, pairs(armies(a), armies(b), M.Versus{a, b}))
+
+def dependencies(c: M.Class) -> Classes: ordered(M.canonical(c))
 
 def Layouts() -> Data: List<&2, I.Pawns>
 
@@ -87,67 +105,61 @@ def available(+id: U32, ps: I.Pawns) -> Bool:
       U32.is_ne(I.square(p), I.square(id)) &&
         (Bool.xor(I.white(p), I.white(id)) || U32.is_lt(p, id)) && available(id, rest)
 
-# Enumerate the pawn rank patterns once. Only expand their files
-# when the sweep reaches the corresponding total distance to promotion.
-type Pattern is Data:
-  Ranks{distance: U32, bases: I.Pawns}
+# At each pawn, visit only ranks that allow the remaining pawns to supply
+# the outstanding distance. A stack frame holds at most 48 candidate squares.
+type Choice is Data:
+  Pick{pawn: U32, remaining: Nat}
 
-def Patterns() -> Data: List<&2, Pattern>
+def Choices() -> Data: List<&2, Choice>
 
-def six_ranks(n: Nat, +w: Bool, +total: U32, +bases: I.Pawns, tail: Patterns) -> Patterns:
-  match n:
-    case 0n: tail
-    case 1n++j:
-      +d = U32.inc(U32.from_nat(j))
-      base = Pawn.pawn_id(w, Small.square(w, d, 0))
-      Ranks{U32.add(total, d), base <> bases} <> six_ranks(j, w, total, bases, tail)
-
-def add_ranks(+w: Bool, ps: Patterns) -> Patterns:
-  match ps:
-    case Nil{}: []
-    case Ranks{d, bs} <> rest: six_ranks(6n, w, d, bs, add_ranks(w, rest))
-
-def patterns(ws: List<&2, Bool>) -> Patterns:
-  match ws:
-    case Nil{}: [Ranks{0, []}]
-    case w <> rest: add_ranks(w, patterns(rest))
-
-def files(n: Nat, +base: U32, +ps: I.Pawns, tail: Layouts) -> Layouts:
+def file_choices(n: Nat, +base: U32, +remaining: Nat, +placed: I.Pawns, tail: Choices) -> Choices:
   match n:
     case 0n: tail
     case 1n++j:
       +id = U32.or(base, U32.from_nat(j))
-      List.filter.put(I.Pawns, id <> ps, files(j, base, ps, tail), available(id, ps))
+      List.filter.put(Choice, Pick{id, remaining}, file_choices(j, base, remaining, placed, tail), available(id, placed))
 
-def add_files(+base: U32, layouts: Layouts, tail: Layouts) -> Layouts:
-  match layouts:
-    case Nil{}: tail
-    case ps <> rest: files(8n, base, ps, add_files(base, rest, tail))
-
-def placements(bases: I.Pawns, tail: Layouts) -> Layouts:
-  match bases:
-    case Nil{}: [] <> tail
-    case base <> rest: add_files(base, placements(rest, []), tail)
-
-def at_distance(on: Bool, bases: I.Pawns, tail: Layouts) -> Layouts:
-  match on:
-    case True{}: placements(bases, tail)
-    case False{}: tail
-
-def layer(ps: Patterns, +total: U32, tail: Layouts) -> Layouts:
-  match ps:
-    case Nil{}: tail
-    case Ranks{d, bs} <> rest: at_distance(U32.is_eq(d, total), bs, layer(rest, total, tail))
-
-# Each pawn can be one to six ranks from promotion. With no pawns, there
-# is a single plane at distance zero.
-def distance_count(n: Nat) -> Nat: 1n+Nat.mul(n, 5n)
-
-def distances(n: Nat, +total: U32, +ps: Patterns) -> Layouts:
+def rank_choices(n: Nat, +distance: Nat, +left: Nat, +white: Bool, +placed: I.Pawns) -> Choices:
   match n:
     case 0n: []
-    case 1n+j: layer(ps, total, distances(j, U32.inc(total), ps))
+    case 1n+j:
+      base = Pawn.pawn_id(white, Small.square(white, U32.from_nat(distance), 0))
+      file_choices(8n, base, Nat.sub(left, distance), placed, rank_choices(j, 1n+distance, left, white, placed))
+
+def choices(colors: List<&2, Bool>, +left: Nat, placed: I.Pawns) -> Choices:
+  match colors:
+    case Nil{}: []
+    case w <> more:
+      +n = List.length(&2, Bool, more)
+      +lo = Nat.max(1n, Nat.sub(left, Nat.mul(n, 6n)))
+      hi = Nat.min(6n, Nat.sub(left, n))
+      rank_choices(Nat.sub(1n+hi, lo), lo, left, w, placed)
+
+# Emit each placement immediately. This traversal only retains the path
+# under construction, including for four pawns of each color.
+def walk(~S: Data, ~Ctx: Data, ~emit: Ctx -> I.Pawns -> S -> S,
+         colors: List<&2, Bool>, options: Choices, +placed: I.Pawns, +ctx: Ctx, acc: S) -> S:
+  match colors:
+    case Nil{}: emit(ctx, placed, acc)
+    case +w <> +rest:
+      match options:
+        case Nil{}: acc
+        case Pick{+id, left} <> tail:
+          +next = {id <> placed : I.Pawns}
+          acc = walk(~S, ~Ctx, ~emit, rest, choices(rest, left, next), next, ctx, acc)
+          walk(~S, ~Ctx, ~emit, w <> rest, tail, placed, ctx, acc)
+
+# Each pawn contributes one to six ranks. With no pawns there is one
+# placement at distance zero.
+def distance_count(n: Nat) -> Nat: 1n+Nat.mul(n, 5n)
+
+def collect(u: Unit, ps: I.Pawns, ls: Layouts) -> Layouts: ps <> ls
+
+def distances(n: Nat, +total: Nat, +ws: List<&2, Bool>) -> Layouts:
+  match n:
+    case 0n: []
+    case 1n+j: walk(~Layouts, ~Unit, ~collect, ws, choices(ws, total, []), [], Unit{}, distances(j, 1n+total, ws))
 
 def layouts(+ws: List<&2, Bool>) -> Layouts:
   +n = List.length(&2, Bool, ws)
-  distances(distance_count(n), U32.from_nat(n), patterns(ws))
+  distances(distance_count(n), n, ws)

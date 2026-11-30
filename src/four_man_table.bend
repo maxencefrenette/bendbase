@@ -1,4 +1,5 @@
 import Base
+import ./table_address.bend as Addr
 import ../laws/material.bend as M
 import ../laws/move_rules.bend as C
 import ../laws/laws.bend as L
@@ -71,13 +72,13 @@ def selected(+width: Nat, +pair: A.Pairing, +tables: Tables, +owner: Bool, good:
     case WhiteFirst{t}: good
     case Both{+w, +b}: picked(width, pair, owner, w, b, good)
 
-def cached(+layout: D.Layout, t: T.Table, +p: C.Position, +k: Nat, on: Bool,
+def cached(+layout: D.Layout, t: T.Table, +p: C.Position, +k: Addr.Key, on: Bool,
            same: Maybe<&2, {p == D.position(layout, D.address(layout, k), 0n) : C.Position}>) -> L.WDL:
   match on same:
     case True{} Some{_}: T.read(t, k)
     case _ _: F.value(p)
 
-def read(+width: Nat, +pair: A.Pairing, s: Side, +p: C.Position, +k: Nat) -> L.WDL:
+def read(+width: Nat, +pair: A.Pairing, s: Side, +p: C.Position, +k: Addr.Key) -> L.WDL:
   match s:
     case Side{+owner, t}:
       +layout = {D.Layout{pair, owner, width} : D.Layout}
@@ -89,10 +90,10 @@ def score(+width: Nat, +pair: A.Pairing, tables: Tables, h: Nat, +p: C.Position)
   match h:
     case 0n:
       +raw = I.key(pair, p)
-      read(width, pair, side(tables, I.owner(raw)), p, U32.to_nat(I.address(raw)))
+      read(width, pair, side(tables, I.owner(raw)), p, Addr.small(I.address(raw)))
     case 1n+_: F.value(p)
 
-def cached_correct(+layout: D.Layout, +t: T.Table, +p: C.Position, +k: Nat, +on: Bool,
+def cached_correct(+layout: D.Layout, +t: T.Table, +p: C.Position, +k: Addr.Key, +on: Bool,
     +same: Maybe<&2, {p == D.position(layout, D.address(layout, k), 0n) : C.Position}>,
     yes: {D.enabled(layout, D.address(layout, k)) == on : Bool}, zero: {C.clock(p) == 0n : Nat}, valid: D.Valid(layout, 100n, 0n, t)) ->
     {cached(layout, t, p, k, on, same) == F.value(p) : L.WDL}:
@@ -106,7 +107,7 @@ def cached_correct(+layout: D.Layout, +t: T.Table, +p: C.Position, +k: Nat, +on:
     case True{} None{}: {==}
     case False{} _: {==}
 
-def read_correct(+width: Nat, +pair: A.Pairing, +s: Side, +p: C.Position, +k: Nat, zero: {C.clock(p) == 0n : Nat}, valid: Valid(width, pair, s)) ->
+def read_correct(+width: Nat, +pair: A.Pairing, +s: Side, +p: C.Position, +k: Addr.Key, zero: {C.clock(p) == 0n : Nat}, valid: Valid(width, pair, s)) ->
     {read(width, pair, s, p, k) == F.value(p) : L.WDL}:
   match s:
     case Side{+owner, +t}:
@@ -119,7 +120,7 @@ def score_correct(+width: Nat, +pair: A.Pairing, +tables: Tables, +h: Nat, +p: C
   match h:
     case 0n:
       +raw = I.key(pair, p)
-      read_correct(width, pair, side(tables, I.owner(raw)), p, U32.to_nat(I.address(raw)), clock, selected(width, pair, tables, I.owner(raw), good))
+      read_correct(width, pair, side(tables, I.owner(raw)), p, Addr.small(I.address(raw)), clock, selected(width, pair, tables, I.owner(raw), good))
     case 1n+_: {==}
 
 def admissible(+b: C.Board, w: Bool) -> Bool:
