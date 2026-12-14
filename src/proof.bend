@@ -681,7 +681,7 @@ def probe_selected(+castling: Bool, +table: Tablebase, +p: C.Position,
     case True{}: correct
     case False{}: correct
 
-def Laws.tablebase_correct(p, domain, zero):
+def Laws.tablebase_correct(p, domain, zero, valid):
   (covered, admitted) = domain
   +castling = Laws.has_castling_rights(p)
   +m = M.of_position(p)

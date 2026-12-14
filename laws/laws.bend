@@ -129,11 +129,38 @@ law probe:
   for p: Chess.Position
   Maybe<WDL>
 
-# Probes at clock zero must account for en passant and the fifty-move rule.
+# A right requires the original squares to be occupied, even when the path is blocked.
+def valid_right(+board: Chess.Board, rights: U32, +white: Bool, +rook: U32) -> Bool:
+  Bool.not(Chess.has_right(rights, rook)) ||
+    (Chess.owns(~Chess.is_king, white, Chess.at(board, Chess.choose(white, 4, 60))) &&
+     Chess.owns(~Chess.is_rook, white, Chess.at(board, rook)))
+
+# The opponent just advanced two squares. No capturing pawn is required.
+def valid_ep(+board: Chess.Board, +white: Bool, +ep: U32) -> Bool:
+  +above = (ep + 8 : U32)
+  +below = (ep - 8 : U32)
+  start = Chess.choose(white, above, below)
+  finish = Chess.choose(white, below, above)
+  U32.is_eq(ep, 64) ||
+    (U32.is_eq(Chess.rank(ep), Chess.choose(white, 5, 2)) &&
+     Chess.vacant(Chess.at(board, ep)) &&
+     Chess.vacant(Chess.at(board, start)) &&
+     Chess.owns(~Chess.is_pawn, Bool.not(white), Chess.at(board, finish)))
+
+def valid_probe_state(p: Chess.Position) -> Bool:
+  match p:
+    case Chess.Pos{+board, white, +rights, ep, _}:
+      (rights < 16 : U32) &&
+      valid_right(board, rights, True{}, 0) && valid_right(board, rights, True{}, 7) &&
+      valid_right(board, rights, False{}, 56) && valid_right(board, rights, False{}, 63) &&
+      valid_ep(board, white, ep)
+
+# These local checks apply only to probes. They do not establish reachability.
 law tablebase_correct:
   for +p: Chess.Position
   for domain: Covered(p)
   for zero: {Chess.clock(p) == 0n : Nat}
+  for valid: {valid_probe_state(p) == True{} : Bool}
   {probe(generate(table_kind(p)), p) == Some{value(p)} : Maybe<WDL>}
 
 law wrong_castling:
