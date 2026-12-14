@@ -2,7 +2,9 @@ import Base
 import ../laws/move_rules.bend as C
 import ./four_man_material.bend as A
 import ./four_man_index.bend as Four
+import ./color_reflection.bend as Reflect
 import ./three_man_index.bend as I
+import ./castling.bend as Castle
 import ./material_weight.bend as W
 import ./pawn_value.bend as V
 
@@ -45,6 +47,36 @@ def id(layout: Layout) -> U32:
     case Solo{w, s}: pawn_id(w, s)
     case WithPiece{w, s, owner, piece}: U32.or(16384, U32.or(pawn_id(w, s), U32.shln(pawn_id(owner, A.piece_id(piece)), 7n)))
     case WithPawn{w, s, v, d}: U32.or(32768, U32.or(pawn_id(w, s), U32.shln(pawn_id(v, d), 7n)))
+
+def reflected(s: Layout) -> Layout:
+  match s:
+    case Solo{w, a}: Solo{Bool.not(w), Reflect.square(a)}
+    case WithPiece{w, a, v, k}: WithPiece{Bool.not(w), Reflect.square(a), Bool.not(v), k}
+    case WithPawn{w, a, v, b}: ordered(Bool.not(w), Reflect.square(a), Bool.not(v), Reflect.square(b))
+
+# A lone pawn retains the three-man indexing. For four men, White owns the
+# first pawn in an allied pair. Opposed pawns break ties by directory key.
+def second_army(opposed: Bool, white: Bool, +s: Layout) -> Bool:
+  match opposed:
+    case False{}: Bool.not(white)
+    case True{}: U32.is_gt(id(s), id(reflected(s)))
+
+def mirrored(+s: Layout) -> Bool:
+  match s:
+    case Solo{_, _}: False{}
+    case WithPiece{w, _, _, _}: Bool.not(w)
+    case WithPawn{+w, _, v, _}: second_army(Bool.xor(w, v), w, s)
+
+def orient_mobile(flip: Bool, s: Layout, k: U32) -> U32:
+  match flip s:
+    case False{} _: k
+    case True{} WithPiece{_, _, _, _}: Reflect.mobile(k)
+    case True{} _: Reflect.kings(k)
+
+def orient_rights(flip: Bool, r: U32) -> U32:
+  match flip:
+    case False{}: r
+    case True{}: Reflect.rights(r)
 
 def mobile(p: C.Position) -> U32:
   match p:
@@ -116,3 +148,30 @@ def men(b: C.Board, +s: U32) -> Men:
     case C.Vacant{} <> t: men(t, U32.inc(s))
     case C.Man{_, C.King{}} <> t: men(t, U32.inc(s))
     case C.Man{w, k} <> t: add(w, s, k, men(t, U32.inc(s)))
+
+# In a one-rook pawn slice a castling right fixes the rook and its king.
+# Store the free king and turn in slots where the two kings would coincide.
+def reserve(+k: U32, r: U32) -> U32:
+  match r:
+    case 0: k
+    case +bits:
+      +other = C.choose(U32.is_lt(bits, 4), Four.square(k, 7n), Four.square(k, 1n))
+      U32.or(U32.and(k, 1), U32.or(U32.shln(bits, 1n), U32.or(U32.shln(bits, 7n), U32.shln(other, 13n))))
+
+def reserved(+k: U32) -> U32:
+  +w = Four.square(k, 1n)
+  C.choose(U32.is_eq(w, Four.square(k, 7n)) && (U32.is_eq(w, 1) || U32.is_eq(w, 2) || U32.is_eq(w, 4) || U32.is_eq(w, 8)), w, 0)
+
+def restore(+k: U32, r: U32) -> U32:
+  match r:
+    case 0: k
+    case +bits:
+      +other = Four.square(k, 13n)
+      +white = U32.is_lt(bits, 4)
+      U32.or(U32.and(k, 1), U32.or(U32.shln(C.choose(white, 4, other), 1n), U32.or(U32.shln(C.choose(white, other, 60), 7n),
+        U32.shln(Four.corner(U32.ctz(bits)), 13n))))
+
+def stored_width(castling: Bool, +s: Layout) -> Nat:
+  match s:
+    case WithPiece{_, _, _, A.Rook{}}: 19n
+    case _: Castle.width(castling, width(s))

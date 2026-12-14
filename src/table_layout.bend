@@ -2,6 +2,9 @@ import Base
 import ./table_address.bend as Addr
 import ../laws/move_rules.bend as C
 import ./castling.bend as Castle
+import ./four_man_material.bend as Officer
+import ./four_man_index.bend as Four
+import ./four_man_graph.bend as Edges
 import ./pawn_index.bend as Pawns
 import ./five_man_index.bend as Material
 import ./three_man_index.bend as Index
@@ -42,29 +45,53 @@ def extras(layout: Layout, b: C.Board, k: Addr.Key) -> C.Board:
     case Layout{_, FixedPawns{s}}: Pawns.extras(s, b, Addr.low(k))
     case Layout{_, Grouped{gs, ps}}: Material.extras(gs, ps, b, k)
 
-def board_key(layout: Layout, k: Addr.Key) -> Addr.Key:
+def stored_board(layout: Layout, +k: Addr.Key) -> Addr.Key:
   match layout:
     case Layout{False{}, _}: k
+    case Layout{True{}, FixedPawns{Pawns.WithPiece{_, _, _, Officer.Rook{}}}}:
+      +raw = Addr.low(k)
+      Addr.small(Pawns.restore(raw, Pawns.reserved(raw)))
     case Layout{True{}, _}: Addr.without_rights(k)
 
-def rights(layout: Layout, k: Addr.Key) -> U32:
+def stored_rights(layout: Layout, k: Addr.Key) -> U32:
   match layout:
     case Layout{False{}, _}: 0
+    case Layout{True{}, FixedPawns{Pawns.WithPiece{_, _, _, Officer.Rook{}}}}: Pawns.reserved(Addr.low(k))
     case Layout{True{}, _}: U32.and(Addr.low(k), 15)
+
+def board_key(+layout: Layout, k: Addr.Key) -> Addr.Key:
+  match layout:
+    case Layout{_, FixedPawns{+s}}: Addr.small(Pawns.orient_mobile(Pawns.mirrored(s), s, Addr.low(stored_board(layout, k))))
+    case Layout{_, Grouped{_, _}}: stored_board(layout, k)
+
+def rights(+layout: Layout, k: Addr.Key) -> U32:
+  match layout:
+    case Layout{_, FixedPawns{+s}}: Pawns.orient_rights(Pawns.mirrored(s), stored_rights(layout, k))
+    case Layout{_, Grouped{_, _}}: stored_rights(layout, k)
 
 def position(+layout: Layout, +address: Addr.Key, ep: U32, h: Nat) -> C.Position:
   +k = board_key(layout, address)
   C.Pos{extras(layout, Pawns.kings(Addr.low(k)), k), Index.bit(Addr.low(k), 1), rights(layout, address), ep, h}
 
-def mobile(pieces: Pieces, p: C.Position) -> Addr.Key:
-  match pieces:
-    case FixedPawns{_}: Addr.small(Pawns.mobile(p))
-    case Grouped{gs, _}: Material.key(gs, p)
+def packed_key(castle: Bool, s: Pawns.Layout, mobile: U32, rights: U32) -> Addr.Key:
+  match castle s:
+    case False{} _: Addr.small(mobile)
+    case True{} Pawns.WithPiece{_, _, _, Officer.Rook{}}: Addr.small(Pawns.reserve(mobile, rights))
+    case True{} _: Addr.with_rights(Addr.small(mobile), rights)
+
+def fixed_key(castle: Bool, +s: Pawns.Layout, mobile: U32, r: U32) -> Addr.Key:
+  +flip = Pawns.mirrored(s)
+  packed_key(castle, s, Pawns.orient_mobile(flip, s, mobile), Pawns.orient_rights(flip, r))
+
+def grouped_key(castle: Bool, gs: Material.Groups, +p: C.Position) -> Addr.Key:
+  match castle:
+    case False{}: Material.key(gs, p)
+    case True{}: Addr.with_rights(Material.key(gs, p), Castle.rights(p))
 
 def key(layout: Layout, +p: C.Position) -> Addr.Key:
   match layout:
-    case Layout{False{}, pieces}: mobile(pieces, p)
-    case Layout{True{}, pieces}: Addr.with_rights(mobile(pieces, p), Castle.rights(p))
+    case Layout{c, FixedPawns{s}}: fixed_key(c, s, Pawns.mobile(p), Castle.rights(p))
+    case Layout{c, Grouped{gs, _}}: grouped_key(c, gs, p)
 
 def distinct(layout: Layout, k: Addr.Key) -> Bool:
   match layout:
@@ -74,8 +101,28 @@ def distinct(layout: Layout, k: Addr.Key) -> Bool:
 def valid_board(+layout: Layout, address: Addr.Key, p: C.Position) -> Bool:
   distinct(layout, board_key(layout, address)) && Castle.consistent(p)
 
-def usable(layout: Layout, k: Addr.Key, +p: C.Position) -> Bool:
-  valid_board(layout, k, p) && Bool.not(V.legacy(W.pieces(p)))
+# Reject castling masks from the piece coordinates before constructing a board.
+def flags(pieces: Pieces, r: U32, +k: U32) -> Bool:
+  match pieces r:
+    case _ 0: True{}
+    case FixedPawns{Pawns.WithPiece{_, _, +owner, p}} +rights:
+      king = C.choose(owner, Four.square(k, 1n), Four.square(k, 7n))
+      mask = Four.rook_right(p, owner, king, Four.square(k, 13n))
+      U32.is_eq(U32.and(rights, mask), rights)
+    case FixedPawns{_} _: False{}
+    case Grouped{_, _} _: True{}
+
+def candidate(+s: Layout, +address: Addr.Key) -> Bool:
+  match s:
+    case Layout{_, +pieces}:
+      +k = board_key(s, address)
+      distinct(s, k) && flags(pieces, rights(s, address), Addr.low(k))
+
+def allowed(+s: Layout, +k: Addr.Key, +p: C.Position) -> Bool:
+  valid_board(s, k, p) && Bool.not(V.legacy(W.pieces(p)))
+
+def usable(+layout: Layout, +k: Addr.Key, p: C.Position) -> Bool:
+  Edges.gate(candidate(layout, k), u => allowed(layout, k, p))
 
 def enabled(+layout: Layout, +k: Addr.Key) -> Bool:
-  usable(layout, k, position(layout, k, 64, 0n))
+  Edges.gate(candidate(layout, k), u => allowed(layout, k, position(layout, k, 64, 0n)))

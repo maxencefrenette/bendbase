@@ -4,7 +4,6 @@ import ../laws/laws.bend as L
 import ../laws/move_rules.bend as C
 import ./four_man_graph.bend as D
 import ./castling.bend as Castle
-import ./four_man_index.bend as I
 import ./four_man_material.bend as M
 import ./four_man_value.bend as F
 import ./material_weight.bend as W
@@ -15,30 +14,77 @@ import ./three_man_value.bend as V
 import ./three_man_layers.bend as Three
 import ./move_exact.bend as E
 import ./king_safety.bend as K
+import ./three_man_moves_fast.bend as Fast
+import ./sparse_moves.bend as S
+import ./four_man_sparse_edges.bend as Edges
 
 type Graph is Data:
   Outside{}
   Vertex{live: Bool, mate: Bool, edges: D.Edges}
   Partition{left: Graph, right: Graph}
 
+def partition(l: Graph, r: Graph) -> Graph:
+  match l r:
+    case Outside{} Outside{}: Outside{}
+    case _ _: Partition{l, r}
+
 def describe(+layout: D.Layout, cache: Lower.Cache, +p: C.Position, +xs: E.Rows) -> Graph:
   +empty = L.no_moves(xs)
-  Vertex{Bool.not(empty), L.in_check(p) && empty, D.edges(layout, cache, xs)}
+  Vertex{Bool.not(empty), Fast.mate(empty, p), D.edges(layout, cache, xs)}
+
+def no_moves(xs: S.Rows) -> Bool:
+  match xs:
+    case Nil{}: True{}
+    case _ <> _: False{}
+
+def empty_exact(+xs: S.Rows) -> {no_moves(xs) == L.no_moves(S.dense(xs)) : Bool}:
+  match xs:
+    case Nil{}: {==}
+    case _ <> _: {==}
+
+def mate(empty: Bool, p: S.Position) -> Bool:
+  match empty:
+    case False{}: False{}
+    case True{}: Fast.in_check(S.expand(p))
+
+def mate_exact(+empty: Bool, +p: S.Position) -> {mate(empty, p) == Fast.mate(empty, S.expand(p)) : Bool}:
+  match empty:
+    case True{}: {==}
+    case False{}: {==}
+
+def compact(+layout: D.Layout, cache: Lower.Cache, p: S.Position, +xs: S.Rows) -> Graph:
+  +empty = no_moves(xs)
+  Vertex{Bool.not(empty), mate(empty, p), Edges.edges(layout, cache, xs)}
+
+def compact_exact(+s: D.Layout, +cache: Lower.Cache, +p: S.Position, +xs: S.Rows) ->
+    {compact(s, cache, p, xs) == describe(s, cache, S.expand(p), S.dense(xs)) : Graph}:
+  +empty = no_moves(xs)
+  %empty_exact(xs) : {compact(s, cache, p, xs) == Vertex{Bool.not(_), Fast.mate(_, S.expand(p)), D.edges(s, cache, S.dense(xs))} : Graph}
+  %mate_exact(empty, p) : {compact(s, cache, p, xs) == Vertex{Bool.not(empty), _, D.edges(s, cache, S.dense(xs))} : Graph}
+  %Edges.exact(s, cache, xs) : {compact(s, cache, p, xs) == Vertex{Bool.not(empty), mate(empty, p), _} : Graph}
+  {==}
 
 def vertex(+layout: D.Layout, cache: Lower.Cache, +k: Addr.Key, on: Bool) -> Graph:
   match on:
     case False{}: Outside{}
     case True{}:
-      +p = D.position(layout, k, 0n)
-      describe(layout, cache, p, V.moves(p))
+      +p = Edges.position(layout, k)
+      compact(layout, cache, p, S.moves(p))
+
+def described(+s: D.Layout, +cache: Lower.Cache, +k: Addr.Key) ->
+    {vertex(s, cache, k, True{}) == describe(s, cache, D.position(s, k, 0n), Fast.all_moves(D.position(s, k, 0n))) : Graph}:
+  +p = Edges.position(s, k)
+  %Edges.decoded(s, k) : {vertex(s, cache, k, True{}) == describe(s, cache, _, Fast.all_moves(_)) : Graph}
+  %S.exact(p) : {vertex(s, cache, k, True{}) == describe(s, cache, S.expand(p), _) : Graph}
+  compact_exact(s, cache, p, S.moves(p))
 
 def graph(n: Nat, +bit: Addr.Key, +prefix: Addr.Key, +layout: D.Layout, +cache: Lower.Cache) -> Graph:
   match n:
-    case 0n: vertex(layout, cache, prefix, D.enabled(layout, prefix))
+    case 0n: vertex(layout, cache, prefix, Edges.enabled(layout, prefix))
     case 1n++d:
       +next = Addr.double(bit)
       a b = graph(d, next, prefix, layout, cache) graph(d, next, Addr.combine(prefix, bit), layout, cache)
-      Partition{a, b}
+      partition(a, b)
 
 def node(f: Nat, +h: Nat, prev: T.Table, on: Bool, mate: Bool, edges: D.Edges) -> L.WDL:
   match f:
@@ -52,6 +98,15 @@ def sweep(+f: Nat, +h: Nat, +prev: T.Table, g: Graph) -> T.Table:
     case Partition{l, r}:
       a b = sweep(f, h, prev, l) sweep(f, h, prev, r)
       T.join(a, b)
+
+def partition_sweep(+f: Nat, +h: Nat, +prev: T.Table, +l: Graph, +r: Graph) ->
+    {sweep(f, h, prev, partition(l, r)) == T.join(sweep(f, h, prev, l), sweep(f, h, prev, r)) : T.Table}:
+  match l r:
+    case Outside{} Outside{}: {==}
+    case Outside{} Vertex{_, _, _}: {==}
+    case Outside{} Partition{_, _}: {==}
+    case Vertex{_, _, _} _: {==}
+    case Partition{_, _} _: {==}
 
 def layers(+plies: Nat, +h: Nat, +g: Graph) -> T.Table:
   match plies:
@@ -73,11 +128,10 @@ def not_true(+x: Bool, ok: {Bool.not(x) == True{} : Bool}) -> {x == False{} : Bo
 
 def large(+layout: D.Layout, +k: Addr.Key, yes: {D.enabled(layout, k) == True{} : Bool}) ->
     {W.single(W.pieces(D.position(layout, k, 0n))) == False{} : Bool}:
-  match layout:
-    case D.Layout{+pair, +owner, width}:
-      +index = Addr.low(k)
-      +s = W.single(W.pieces(I.position(pair, owner, index, 0n)))
-      not_true(s, K.and_right(I.used(pair, index) && Castle.consistent(I.position(pair, owner, index, 0n)), Bool.not(s), yes))
+  +p = D.position(layout, k, 0n)
+  +ok = D.accepted(D.candidates(layout, k), u => D.inside(p), yes)
+  +s = W.single(W.pieces(p))
+  not_true(s, K.and_right(Castle.consistent(p), Bool.not(s), ok))
 
 def clock_material(+p: C.Position, +h: Nat) -> {W.pieces(G.clocked(p, h)) == W.pieces(p) : Nat}:
   match p:
@@ -134,9 +188,16 @@ def vertex_correct(+on: Bool, +layout: D.Layout, +cache: Lower.Cache, +k: Addr.K
       +q = G.clocked(p, h)
       big = Equal.trans(Bool, W.single(W.pieces(q)), W.single(W.pieces(p)), False{},
         Equal.cong(Nat, Bool, W.single, W.pieces(q), W.pieces(p), clock_material(p, h)), large(layout, k, yes))
+      %Equal.sym(Graph, vertex(layout, cache, k, True{}), describe(layout, cache, p, Fast.all_moves(p)), described(layout, cache, k)) :
+        {sweep(f, h, prev, _) == T.Uniform{D.slot(layout, f, h, k)} : T.Table}
+      %Equal.sym(E.Rows, Fast.all_moves(p), xs, Fast.all_exact(p)) :
+        {sweep(f, h, prev, describe(layout, cache, p, _)) == T.Uniform{D.slot(layout, f, h, k)} : T.Table}
       %Equal.sym(L.WDL, D.slot(layout, f, h, k), F.layer(f, D.position(layout, k, h)), D.active_slot(layout, k, f, h, yes)) :
         {sweep(f, h, prev, describe(layout, cache, p, xs)) == T.Uniform{_} : T.Table}
       %D.reclock(layout, k, h) : {sweep(f, h, prev, describe(layout, cache, p, xs)) == T.Uniform{F.layer(f, _)} : T.Table}
+      +empty = L.no_moves(xs)
+      %Equal.sym(Bool, Fast.mate(empty, p), L.in_check(p) && empty, Fast.mate_exact(empty, p)) :
+        {T.Uniform{node(f, h, prev, Bool.not(empty), _, D.edges(layout, cache, xs))} == T.Uniform{F.layer(f, q)} : T.Table}
       Equal.cong(L.WDL, T.Table, v => T.Uniform{v}, node(f, h, prev, Bool.not(L.no_moves(xs)), L.in_check(p) && L.no_moves(xs), D.edges(layout, cache, xs)),
         F.layer(f, q), node_correct(f, h, layout, cache, p, xs, prev, big, G.fast_moves(p, h, 64n), valid, good))
 
@@ -144,10 +205,14 @@ def swept(+n: Nat, +bit: Addr.Key, +prefix: Addr.Key, +layout: D.Layout, +cache:
           +valid: Previous(f, layout, h, prev), +good: Lower.Good(cache)) ->
     T.Good(D.slot(layout, f, h), n, bit, prefix, sweep(f, h, prev, graph(n, bit, prefix, layout, cache))):
   match n:
-    case 0n: vertex_correct(D.enabled(layout, prefix), layout, cache, prefix, f, h, prev, {==}, valid, good)
+    case 0n: vertex_correct(Edges.enabled(layout, prefix), layout, cache, prefix, f, h, prev, Equal.sym(Bool, Edges.enabled(layout, prefix), D.enabled(layout, prefix), Edges.enabled_exact(layout, prefix)), valid, good)
     case 1n++d:
       +next = Addr.double(bit)
       +right = Addr.combine(prefix, bit)
+      +l = graph(d, next, prefix, layout, cache)
+      +r = graph(d, next, right, layout, cache)
+      %Equal.sym(T.Table, sweep(f, h, prev, partition(l, r)), T.join(sweep(f, h, prev, l), sweep(f, h, prev, r)), partition_sweep(f, h, prev, l, r)) :
+        T.Good(D.slot(layout, f, h), 1n+d, bit, prefix, _)
       T.children(D.slot(layout, f, h), d, bit, prefix,
         sweep(f, h, prev, graph(d, next, prefix, layout, cache)), sweep(f, h, prev, graph(d, next, right, layout, cache)),
         swept(d, next, prefix, layout, cache, f, h, prev, valid, good), swept(d, next, right, layout, cache, f, h, prev, valid, good))

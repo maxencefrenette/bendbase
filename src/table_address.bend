@@ -16,6 +16,7 @@ def odd(k: Key) -> Bool: U32.is_ne(U32.and(low(k), 1), 0)
 
 def half(k: Key) -> Key:
   match k:
+    case Words{lo, 0, 0}: small(U32.shr(lo))
     case Words{lo, +hi, +top}:
       Words{U32.or(U32.shr(lo), U32.shln(hi, 31n)), U32.or(U32.shr(hi), U32.shln(top, 31n)), U32.shr(top)}
 

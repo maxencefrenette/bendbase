@@ -163,3 +163,11 @@ def reflexive(+c: M.Class) -> {same(c, c) == True{} : Bool}:
     case M.Versus{+a, +b}:
       %Equal.sym(Cmp, M.order(a, a), EQ{}, ranks_self(M.ranks(a))) : {Cmp.is_eq(_) && Cmp.is_eq(M.order(b, b)) == True{} : Bool}
       Equal.cong(Cmp, Bool, Cmp.is_eq, M.order(b, b), EQ{}, ranks_self(M.ranks(b)))
+
+def has_rook(pair: Pairing) -> Bool:
+  match pair:
+    case Together{Rook{}, _}: True{}
+    case Together{_, Rook{}}: True{}
+    case Apart{Rook{}, _}: True{}
+    case Apart{_, Rook{}}: True{}
+    case _: False{}

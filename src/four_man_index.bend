@@ -2,6 +2,7 @@ import Base
 import ../laws/move_rules.bend as C
 import ./four_man_material.bend as M
 import ./three_man_index.bend as I
+import ./color_reflection.bend as Reflect
 
 # The low 25 bits hold the turn, kings and extras. Bits 25..28 hold castling
 # rights. Equal pieces on one side use square order.
@@ -53,6 +54,24 @@ def used(pair: M.Pairing, +k: U32) -> Bool:
     case M.Together{a, b}: distinct(k) && (Bool.not(same(M.kind(a), M.kind(b))) || U32.is_lt(square(k, 13n), square(k, 19n)))
     case M.Apart{_, _}: distinct(k)
 
+# Only a rook on its original square with its king at home supplies a right.
+def rook_right(piece: M.Piece, +white: Bool, king: U32, square: U32) -> U32:
+  match piece:
+    case M.Rook{}:
+      C.choose(U32.is_eq(king, C.choose(white, 4, 60)), U32.and(C.rook_bit(square), C.choose(white, 3, 12)), 0)
+    case _: 0
+
+def rights_for(+a: M.Piece, +w: Bool, +b: M.Piece, +v: Bool, +k: U32) -> U32:
+  +wk = square(k, 1n)
+  +bk = square(k, 7n)
+  U32.or(rook_right(a, w, C.choose(w, wk, bk), square(k, 13n)), rook_right(b, v, C.choose(v, wk, bk), square(k, 19n)))
+
+def possible(rights: U32, +p: M.Pairing, +owner: Bool, +k: U32) -> Bool:
+  match rights p:
+    case 0 _: True{}
+    case +r M.Together{a, b}: U32.is_eq(U32.and(r, rights_for(a, owner, b, owner, k)), r)
+    case +r M.Apart{a, b}: U32.is_eq(U32.and(r, rights_for(a, owner, b, Bool.not(owner), k)), r)
+
 # Bits 29 and 30 are scratch space for the owner and whether the first man
 # has been seen. Scanning an equal split always assigns White to the first slot.
 def put_extra(+first: Bool, +white: Bool, +s: U32, +k: U32) -> U32:
@@ -85,3 +104,92 @@ def owner(k: U32) -> Bool:
 
 def address(k: U32) -> U32:
   U32.and(k, 536870911)
+
+# Physically possible nonzero rights fix a king and at least one rook.
+# Store the other two squares in an otherwise unused (coincident kings) slot.
+def corner(i: Nat) -> U32:
+  match i:
+    case 0n: 0
+    case 1n: 7
+    case 2n: 56
+    case _: 63
+
+def castle_slot(+k: U32, +r: U32, +i: Nat, +first: Bool) -> U32:
+  +tag = U32.or(U32.shl(r), Bool.pick(U32, first, 1, 0))
+  other_king = Bool.pick(U32, Nat.is_lt(i, 2n), square(k, 7n), square(k, 1n))
+  other_man = Bool.pick(U32, first, square(k, 19n), square(k, 13n))
+  U32.or(U32.or(U32.and(k, 1), U32.or(U32.shln(tag, 1n), U32.shln(tag, 7n))),
+    U32.or(U32.shln(other_king, 13n), U32.shln(other_man, 19n)))
+
+def reserve(+k: U32, r: U32) -> U32:
+  match r:
+    case 0: k
+    case +rights:
+      +i = U32.ctz(rights)
+      castle_slot(k, rights, i, U32.is_eq(square(k, 13n), corner(i)))
+
+def slot(+k: U32) -> U32: reserve(k, U32.shrn(k, 25n))
+
+def restore(+k: U32, +tag: U32, +r: U32, +i: Nat) -> U32:
+  +white = Nat.is_lt(i, 2n)
+  +first = U32.is_ne(U32.and(tag, 1), 0)
+  +other_king = square(k, 13n)
+  +other_piece = square(k, 19n)
+  +rook = corner(i)
+  +wk = C.choose(white, 4, other_king)
+  +bk = C.choose(white, other_king, 60)
+  U32.or(U32.and(k, 1), U32.or(U32.shln(wk, 1n), U32.or(U32.shln(bk, 7n), U32.or(U32.shln(C.choose(first, rook, other_piece), 13n),
+    U32.or(U32.shln(C.choose(first, other_piece, rook), 19n), U32.shln(r, 25n))))))
+
+def unpack_slot(reserved: Bool, +k: U32, +tag: U32) -> U32:
+  match reserved:
+    case False{}: k
+    case True{}:
+      +r = U32.shr(tag)
+      restore(k, tag, r, U32.ctz(r))
+
+def expand_slot(compact: Bool, +k: U32) -> U32:
+  match compact:
+    case False{}: k
+    case True{}:
+      +tag = square(k, 1n)
+      unpack_slot(U32.is_eq(tag, square(k, 7n)) && U32.is_ge(tag, 2) && U32.is_lt(tag, 32), k, tag)
+
+def store(compact: Bool, k: U32) -> U32:
+  match compact:
+    case True{}: slot(k)
+    case False{}: k
+
+def packed(width: Nat, +raw: U32) -> U32: store(Nat.is_eq(width, 25n), address(raw))
+def unpacked(width: Nat, k: U32) -> U32: expand_slot(Nat.is_eq(width, 25n), k)
+
+def full_width(+width: Nat) -> Bool: Nat.is_eq(width, 25n) || Nat.is_eq(width, 29n)
+
+def ordered_pair(p: M.Pairing) -> Bool:
+  match p:
+    case M.Together{a, b}: same(M.kind(a), M.kind(b))
+    case M.Apart{_, _}: False{}
+
+# Preserve square order for identical officers, including the unused half
+# of their address space. Both orientations then have identical padding.
+def reflect(+p: M.Pairing, +k: U32) -> U32:
+  +x = square(k, 13n)
+  +y = square(k, 19n)
+  +a = Reflect.square(x)
+  +b = Reflect.square(y)
+  +swap = ordered_pair(p) && Bool.xor(U32.is_lt(x, y), U32.is_lt(a, b))
+  U32.or(Reflect.kings(k), U32.or(U32.shln(C.choose(swap, b, a), 13n),
+    U32.or(U32.shln(C.choose(swap, a, b), 19n), U32.shln(Reflect.rights(U32.shrn(k, 25n)), 25n))))
+
+def orient(flip: Bool, p: M.Pairing, k: U32) -> U32:
+  match flip:
+    case False{}: k
+    case True{}: reflect(p, k)
+
+def flipped(owner: Bool, width: Nat) -> Bool: Bool.not(owner) && full_width(width)
+
+def physical(+width: Nat, p: M.Pairing, owner: Bool, stored: U32) -> U32:
+  orient(flipped(owner, width), p, unpacked(width, stored))
+
+def index(+width: Nat, p: M.Pairing, owner: Bool, raw: U32) -> U32:
+  packed(width, orient(flipped(owner, width), p, address(raw)))

@@ -7,7 +7,10 @@ import ../laws/laws.bend as L
 import ./four_man_material.bend as A
 import ./four_man_index.bend as I
 import ./four_man_graph.bend as D
-import ./four_man_layers.bend as B
+import ./four_man_solver.bend as B
+import ./four_man_queue.bend as Queue
+import ./graph_profiles.bend as Q
+import ./king_safety.bend as K
 import ./four_man_value.bend as F
 import ./three_man_index.bend as Three
 import ./sparse_safety.bend as Safety
@@ -16,18 +19,33 @@ import ./wdl_trie.bend as T
 
 type Tables is Data:
   WhiteFirst{table: T.Table}
+  Shared{table: T.Table}
   Both{white: T.Table, black: T.Table}
 
 type Side is Data:
   Side{owner: Bool, table: T.Table}
 
+def separate(+width: Nat, +pair: A.Pairing, +cache: Lower.Cache) -> Tables:
+  w = B.generate(width, pair, True{}, cache)
+  Both{w, B.generate(width, pair, False{}, cache)}
+
+def share(ok: Bool, +width: Nat, pair: A.Pairing, cache: Lower.Cache, ranks: Q.Ranks) -> Tables:
+  match ok:
+    case True{}: Shared{B.freeze(width, ranks)}
+    case False{}: separate(width, pair, cache)
+
+def orientations(full: Bool, +width: Nat, +pair: A.Pairing, +cache: Lower.Cache) -> Tables:
+  match full:
+    case False{}: separate(width, pair, cache)
+    case True{}:
+      +t = Queue.proposal(width, pair, True{}, cache)
+      white black = B.accepts(width, pair, True{}, cache, t) B.accepts(width, pair, False{}, cache, t)
+      share(white && black, width, pair, cache, t)
+
 def build(+width: Nat, +pair: A.Pairing, +cache: Lower.Cache, symmetric: Bool) -> Tables:
   match symmetric:
-    case True{}: WhiteFirst{B.generate(width, D.Layout{pair, True{}, width}, cache, 100n, 0n)}
-    case False{}:
-      # Finish one parallel graph at a time so only its WDL table survives into the next build.
-      w = B.generate(width, D.Layout{pair, True{}, width}, cache, 100n, 0n)
-      Both{w, B.generate(width, D.Layout{pair, False{}, width}, cache, 100n, 0n)}
+    case True{}: WhiteFirst{B.generate(width, pair, True{}, cache)}
+    case False{}: orientations(I.full_width(width), width, pair, cache)
 
 def generate(+width: Nat, +lower_width: Nat, +pair: A.Pairing) -> Tables:
   build(width, pair, Lower.generate(lower_width, pair), I.equal_split(pair))
@@ -35,13 +53,33 @@ def generate(+width: Nat, +lower_width: Nat, +pair: A.Pairing) -> Tables:
 def Good(+width: Nat, +pair: A.Pairing, tables: Tables) -> Data:
   match tables:
     case WhiteFirst{t}: D.Valid(D.Layout{pair, True{}, width}, 100n, 0n, t)
+    case Shared{+t}: Sigma<&2, &2, D.Valid(D.Layout{pair, True{}, width}, 100n, 0n, t), _ => D.Valid(D.Layout{pair, False{}, width}, 100n, 0n, t)>
     case Both{w, b}: Sigma<&2, &2, D.Valid(D.Layout{pair, True{}, width}, 100n, 0n, w), _ => D.Valid(D.Layout{pair, False{}, width}, 100n, 0n, b)>
+
+def separate_good(+width: Nat, +pair: A.Pairing, +cache: Lower.Cache, +good: Lower.Good(cache)) -> Good(width, pair, separate(width, pair, cache)):
+  (B.generated(width, pair, True{}, cache, good), B.generated(width, pair, False{}, cache, good))
+
+def shared(+ok: Bool, +w: Nat, +p: A.Pairing, +c: Lower.Cache, +t: Q.Ranks, +good: Lower.Good(c),
+    +eq: {B.accepts(w, p, True{}, c, t) && B.accepts(w, p, False{}, c, t) == ok : Bool}) -> Good(w, p, share(ok, w, p, c, t)):
+  match ok:
+    case False{}: separate_good(w, p, c, good)
+    case True{}:
+      +a = B.accepts(w, p, True{}, c, t)
+      +b = B.accepts(w, p, False{}, c, t)
+      (B.accepted(w, p, True{}, c, t, K.and_left(a, b, eq), good), B.accepted(w, p, False{}, c, t, K.and_right(a, b, eq), good))
+
+def orientations_good(+full: Bool, +w: Nat, +p: A.Pairing, +c: Lower.Cache, +good: Lower.Good(c)) -> Good(w, p, orientations(full, w, p, c)):
+  match full:
+    case False{}: separate_good(w, p, c, good)
+    case True{}:
+      +t = Queue.proposal(w, p, True{}, c)
+      shared(B.accepts(w, p, True{}, c, t) && B.accepts(w, p, False{}, c, t), w, p, c, t, good, {==})
 
 def built(+width: Nat, +pair: A.Pairing, +cache: Lower.Cache, +symmetric: Bool, +good: Lower.Good(cache)) ->
     Good(width, pair, build(width, pair, cache, symmetric)):
   match symmetric:
-    case True{}: B.iterated(100n, 0n, width, pair, True{}, cache, good)
-    case False{}: (B.iterated(100n, 0n, width, pair, True{}, cache, good), B.iterated(100n, 0n, width, pair, False{}, cache, good))
+    case True{}: B.generated(width, pair, True{}, cache, good)
+    case False{}: orientations_good(I.full_width(width), width, pair, cache, good)
 
 def pick(owner: Bool, w: T.Table, b: T.Table) -> Side:
   match owner:
@@ -51,6 +89,7 @@ def pick(owner: Bool, w: T.Table, b: T.Table) -> Side:
 def side(tables: Tables, owner: Bool) -> Side:
   match tables:
     case WhiteFirst{t}: Side{True{}, t}
+    case Shared{+t}: pick(owner, t, t)
     case Both{w, b}: pick(owner, w, b)
 
 def Valid(+width: Nat, +pair: A.Pairing, s: Side) -> Data:
@@ -71,6 +110,7 @@ def selected(+width: Nat, +pair: A.Pairing, +tables: Tables, +owner: Bool, good:
     Valid(width, pair, side(tables, owner)):
   match tables:
     case WhiteFirst{t}: good
+    case Shared{+t}: picked(width, pair, owner, t, t, good)
     case Both{+w, +b}: picked(width, pair, owner, w, b, good)
 
 def cached(t: T.Table, +p: C.Position, +k: Addr.Key, on: Bool,
@@ -91,7 +131,7 @@ def score(+width: Nat, +pair: A.Pairing, tables: Tables, h: Nat, +p: C.Position)
   match h:
     case 0n:
       +raw = I.key(pair, p)
-      read(width, pair, side(tables, I.owner(raw)), p, Addr.small(I.address(raw)))
+      read(width, pair, side(tables, I.owner(raw)), p, Addr.small(I.index(width, pair, I.owner(raw), raw)))
     case 1n+_: F.value(p)
 
 def cached_correct(+layout: D.Layout, +t: T.Table, +p: C.Position, +k: Addr.Key, +on: Bool,
@@ -121,7 +161,7 @@ def score_correct(+width: Nat, +pair: A.Pairing, +tables: Tables, +h: Nat, +p: C
   match h:
     case 0n:
       +raw = I.key(pair, p)
-      read_correct(width, pair, side(tables, I.owner(raw)), p, Addr.small(I.address(raw)), clock, selected(width, pair, tables, I.owner(raw), good))
+      read_correct(width, pair, side(tables, I.owner(raw)), p, Addr.small(I.index(width, pair, I.owner(raw), raw)), clock, selected(width, pair, tables, I.owner(raw), good))
     case 1n+_: {==}
 
 def admissible(+b: C.Board, w: Bool) -> Bool:

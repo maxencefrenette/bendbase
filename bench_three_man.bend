@@ -25,8 +25,16 @@ def officer(t: T.Table) -> Counts:
     case T.Leaf{T.Row{_, v}}: values(v, 1)
     case T.Branch{a, b}: add(officer(a), officer(b))
 
+def packed(n: Nat, +bits: U32, slots: U32) -> Counts:
+  match n:
+    case 0n: values(W.score(bits), slots)
+    case 1n++j:
+      +half = U32.shr(slots)
+      add(packed(j, bits, half), packed(j, W.section(True{}, j, bits), half))
+
 def pawn(t: W.Table, +slots: U32) -> Counts:
   match t:
+    case W.Packed{j, c}: packed(1n+j, c, slots)
     case W.Uniform{v}: values(v, slots)
     case W.Fork{a, b}:
       +half = U32.shr(slots)
@@ -45,6 +53,8 @@ def census(b: B.Book) -> Build:
     case B.Leaf{B.Single{t}}: Build{1, 0, 0, officer(t)}
     case B.Leaf{B.Slice{w, _, 64, t}}: Build{0, 1, 0, pawn(t, U32.shln(1, w))}
     case B.Leaf{B.Slice{w, _, _, t}}: Build{0, 0, 1, pawn(t, U32.shln(1, w))}
+    case B.Leaf{B.ReflectedSlice{w, _, 64, t}}: Build{0, 1, 0, pawn(t, U32.shln(1, w))}
+    case B.Leaf{B.ReflectedSlice{w, _, _, t}}: Build{0, 0, 1, pawn(t, U32.shln(1, w))}
     case B.Leaf{B.Pair{_, _, _}}: Build{0, 0, 0, WDL{0, 0, 0}}
     case B.Branch{a, b}: join(census(a), census(b))
 

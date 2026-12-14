@@ -62,12 +62,14 @@ def plane_correct(+w: Nat, +s: Plane.Layout, +ep: U32, +t: T.Table, +p: C.Positi
 # The directory contains fixed-pawn slices and the pawnless promotion tables.
 type Entry is Data:
   Slice{width: Nat, layout: Plane.Layout, ep: U32, table: T.Table}
+  ReflectedSlice{width: Nat, layout: Plane.Layout, ep: U32, table: T.Table}
   Single{table: Layers.Table}
   Pair{width: Nat, pair: A.Pairing, tables: Four.Tables}
 
 def ValidEntry(e: Entry) -> Data:
   match e:
     case Slice{w, s, ep, t}: Valid(w, s, ep, 0n, t)
+    case ReflectedSlice{w, s, ep, t}: Valid(w, s, ep, 0n, t)
     case Single{t}: Layers.Valid(100n, 0n, t)
     case Pair{w, a, t}: Four.Good(w, a, t)
 
@@ -84,6 +86,7 @@ def pair_score(+w: Nat, +a: A.Pairing, t: Four.Tables, +p: C.Position, small: Bo
 def read(entry: Entry, +p: C.Position) -> L.WDL:
   match entry:
     case Slice{w, s, ep, t}: read_plane(w, s, ep, t, p)
+    case ReflectedSlice{w, s, ep, t}: read_plane(w, s, ep, t, p)
     case Single{t}: single(p, t, W.pieces(p))
     case Pair{+w, +a, t}: pair_score(w, a, t, p, V.legacy(W.pieces(p)))
 
@@ -114,6 +117,7 @@ def pair_correct(+w: Nat, +a: A.Pairing, +t: Four.Tables, +p: C.Position, +small
 def read_correct(+entry: Entry, +p: C.Position, zero: {C.clock(p) == 0n : Nat}, good: ValidEntry(entry)) -> {read(entry, p) == V.value(p) : L.WDL}:
   match entry:
     case Slice{+w, +s, +ep, +t}: plane_correct(w, s, ep, t, p, good)
+    case ReflectedSlice{+w, +s, +ep, +t}: plane_correct(w, s, ep, t, p, good)
     case Single{+t}: single_correct(p, t, W.pieces(p), {==}, zero, good)
     case Pair{+w, +a, +t}: pair_correct(w, a, t, p, V.legacy(W.pieces(p)), {==}, good)
 

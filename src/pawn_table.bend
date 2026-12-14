@@ -3,9 +3,9 @@ import ../laws/laws.bend as L
 import ../laws/move_rules.bend as C
 import ./pawn_index.bend as I
 import ./table_layout.bend as Plane
-import ./castling.bend as Castle
 import ./pawn_cache.bend as B
 import ./table_slice.bend as Slice
+import ./paired_pawn_slices.bend as Paired
 import ./pawn_schedule.bend as Plan
 import ./pawn_value.bend as V
 import ./four_man_material.bend as A
@@ -22,20 +22,64 @@ def slice_good(+castling: Bool, +w: Nat, +s: I.Layout, +cache: B.Stock, +book: B
     B.Good(slice(castling, w, s, cache, book)):
   Slice.generated(w, Plane.Layout{castling, Plane.FixedPawns{s}}, cache, book, sound, good)
 
-def fill(+castling: Bool, xs: List<&2, I.Layout>, +width: Nat, +lower: B.Book, +current: B.Book) -> B.Book:
+type Visit is Data:
+  SinglePlane{}
+  BothArmies{other: I.Layout}
+  AlreadyPaired{}
+
+def half(second: Bool, +s: I.Layout) -> Visit:
+  match second:
+    case True{}: AlreadyPaired{}
+    case False{}:
+      +other = I.reflected(s)
+      Bool.pick(Visit, U32.is_eq(I.id(s), I.id(other)), SinglePlane{}, BothArmies{other})
+
+def plan(on: Bool, +s: I.Layout) -> Visit:
+  match on s:
+    case False{} _: SinglePlane{}
+    case True{} I.Solo{_, _}: SinglePlane{}
+    case True{} _: half(I.mirrored(s), s)
+
+def visit(v: Visit, +c: Bool, w: Nat, s: I.Layout, stock: B.Stock, b: B.Book) -> B.Book:
+  match v:
+    case SinglePlane{}: slice(c, w, s, stock, b)
+    case AlreadyPaired{}: b
+    case BothArmies{other}: Paired.generate(w, Plane.Layout{c, Plane.FixedPawns{s}}, Plane.Layout{c, Plane.FixedPawns{other}}, stock, b)
+
+def visited(+v: Visit, +c: Bool, +w: Nat, +s: I.Layout, +stock: B.Stock, +b: B.Book, sound: B.Sound(stock), good: B.Good(b)) -> B.Good(visit(v, c, w, s, stock, b)):
+  match v:
+    case SinglePlane{}: slice_good(c, w, s, stock, b, sound, good)
+    case AlreadyPaired{}: good
+    case BothArmies{+other}: Paired.generated(w, Plane.Layout{c, Plane.FixedPawns{s}}, Plane.Layout{c, Plane.FixedPawns{other}}, stock, b, sound, good)
+
+# Complete schedules visit the canonical member of each color pair at the
+# same total pawn distance. Each push therefore finds both child orientations.
+def walk(+paired: Bool, +c: Bool, xs: List<&2, I.Layout>, +width: Nat, +lower: B.Book, +current: B.Book) -> B.Book:
   match xs:
     case Nil{}: current
     case +s <> rest:
-      fill(castling, rest, width, lower, slice(castling, Nat.min(width, Castle.width(castling, I.width(s))), s, B.Stock{lower, current}, current))
+      +native = I.stored_width(c, s)
+      +w = Nat.min(width, native)
+      v = plan(paired && Nat.is_eq(w, native) && Nat.is_le(w, 19n), s)
+      walk(paired, c, rest, width, lower, visit(v, c, w, s, B.Stock{lower, current}, current))
 
-def filled(+castling: Bool, +xs: List<&2, I.Layout>, +width: Nat, +lower: B.Book, +current: B.Book, +base: B.Good(lower), +good: B.Good(current)) ->
-    B.Good(fill(castling, xs, width, lower, current)):
+def walked(+paired: Bool, +c: Bool, +xs: List<&2, I.Layout>, +width: Nat, +lower: B.Book, +current: B.Book, +base: B.Good(lower), +good: B.Good(current)) ->
+    B.Good(walk(paired, c, xs, width, lower, current)):
   match xs:
     case Nil{}: good
     case +s <> +rest:
-      +w = Nat.min(width, Castle.width(castling, I.width(s)))
-      +cache = {B.Stock{lower, current} : B.Stock}
-      filled(castling, rest, width, lower, slice(castling, w, s, cache, current), base, slice_good(castling, w, s, cache, current, (base, good), good))
+      +native = I.stored_width(c, s)
+      +w = Nat.min(width, native)
+      +v = plan(paired && Nat.is_eq(w, native) && Nat.is_le(w, 19n), s)
+      +stock = {B.Stock{lower, current} : B.Stock}
+      walked(paired, c, rest, width, lower, visit(v, c, w, s, stock, current), base, visited(v, c, w, s, stock, current, (base, good), good))
+
+def fill(c: Bool, xs: List<&2, I.Layout>, w: Nat, lower: B.Book, current: B.Book) -> B.Book:
+  walk(False{}, c, xs, w, lower, current)
+
+def filled(+c: Bool, +xs: List<&2, I.Layout>, +w: Nat, +lower: B.Book, +current: B.Book, base: B.Good(lower), good: B.Good(current)) ->
+    B.Good(fill(c, xs, w, lower, current)):
+  walked(False{}, c, xs, w, lower, current, base, good)
 
 def singles(xs: List<&2, A.Piece>, +w: Nat, b: B.Book) -> B.Book:
   match xs:
@@ -62,6 +106,7 @@ def single_good(+m: Maybe<&2, B.Entry>, good: B.Found(m)) -> Three.Valid(100n, 0
     case None{}: Unit{}
     case Some{B.Single{t}}: good
     case Some{B.Slice{_, _, _, _}}: Unit{}
+    case Some{B.ReflectedSlice{_, _, _, _}}: Unit{}
     case Some{B.Pair{_, _, _}}: Unit{}
 
 def lower(+b: B.Book, +x: A.Piece, +y: A.Piece) -> Lower.Cache:
@@ -97,24 +142,31 @@ def pairs_good(+xs: List<&2, A.Pairing>, +w: Nat, +base: B.Book, +b: B.Book, +va
       pairs_good(tail, w, base, B.insert(24n, B.pair_key(p), e, b), valid,
         B.inserted(24n, B.pair_key(p), e, b, Four.built(w, p, cache, same, capture_good(base, p, valid)), good))
 
+# Only a rook companion can retain a castling right in a fixed-pawn plane.
+def group_rights(requested: Bool, g: Plan.Group) -> Bool:
+  match g:
+    case Plan.WithOfficer{_, A.Rook{}}: requested
+    case _: False{}
+
 def groups(+castling: Bool, xs: List<&2, Plan.Group>, +w: Nat, b: B.Book) -> B.Book:
   match xs:
     case Nil{}: b
-    case g <> rest: groups(castling, rest, w, fill(castling, Plan.layouts(g), w, B.Empty{}, b))
+    case +g <> rest: groups(castling, rest, w, walk(True{}, group_rights(castling, g), Plan.layouts(g), w, B.Empty{}, b))
 
 def groups_good(+castling: Bool, +xs: List<&2, Plan.Group>, +w: Nat, +b: B.Book, good: B.Good(b)) -> B.Good(groups(castling, xs, w, b)):
   match xs:
     case Nil{}: good
     case +g <> +rest:
       +ls = Plan.layouts(g)
-      groups_good(castling, rest, w, fill(castling, ls, w, B.Empty{}, b), filled(castling, ls, w, B.Empty{}, b, Unit{}, good))
+      +rights = group_rights(castling, g)
+      groups_good(castling, rest, w, walk(True{}, rights, ls, w, B.Empty{}, b), walked(True{}, rights, ls, w, B.Empty{}, b, Unit{}, good))
 
 def generate(+castling: Bool, +width: Nat, four_width: Nat, three_width: Nat, +p: A.PawnEnding) -> B.Book:
   +g = Plan.group(p)
   +base = singles(Plan.officers(), three_width, B.Empty{})
   promoted = pairs(Plan.promotions(g), four_width, base, base)
   lower_tables = groups(castling, Plan.dependencies(g), width, promoted)
-  fill(castling, Plan.layouts(g), width, lower_tables, B.Empty{})
+  walk(True{}, group_rights(castling, g), Plan.layouts(g), width, lower_tables, B.Empty{})
 
 def generated(+castling: Bool, +width: Nat, +four_width: Nat, +three_width: Nat, +p: A.PawnEnding) -> B.Good(generate(castling, width, four_width, three_width, p)):
   +g = Plan.group(p)
@@ -124,7 +176,7 @@ def generated(+castling: Bool, +width: Nat, +four_width: Nat, +three_width: Nat,
   pg = pairs_good(Plan.promotions(g), four_width, base, base, bg, bg)
   +deps = Plan.dependencies(g)
   +lower_tables = groups(castling, deps, width, promoted)
-  filled(castling, Plan.layouts(g), width, lower_tables, B.Empty{}, groups_good(castling, deps, width, promoted, pg), Unit{})
+  walked(True{}, group_rights(castling, g), Plan.layouts(g), width, lower_tables, B.Empty{}, groups_good(castling, deps, width, promoted, pg), Unit{})
 
 def belongs(pair: A.PawnEnding, p: C.Position) -> Bool:
   Four.matches(A.pawn_material(pair), Four.admissible, p)

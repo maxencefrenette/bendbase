@@ -103,14 +103,14 @@ def smaller(+castling: Bool, f: A.Family, four: Nat, three: Nat, +b: B.Book) -> 
     case A.Kings{}: b
     case A.Three{x}: Lower.singles([x], three, b)
     case A.Four{pair}: Lower.pairs([pair], four, b, b)
-    case A.Pawns{pair}: Lower.fill(castling, Small.layouts(Small.group(pair)), four, B.Empty{}, b)
+    case A.Pawns{pair}: Lower.groups(castling, [Small.group(pair)], four, b)
 
 def smaller_good(+castling: Bool, +f: A.Family, +four: Nat, +three: Nat, +b: B.Book, +good: B.Good(b)) -> B.Good(smaller(castling, f, four, three, b)):
   match f:
     case A.Kings{}: good
     case A.Three{+x}: Lower.singles_good([x], three, b, good)
     case A.Four{+pair}: Lower.pairs_good([pair], four, b, b, good, good)
-    case A.Pawns{+pair}: Lower.filled(castling, Small.layouts(Small.group(pair)), four, B.Empty{}, b, Unit{}, good)
+    case A.Pawns{+pair}: Lower.groups_good(castling, [Small.group(pair)], four, b, good)
 
 def dependency(+castling: Bool, small: Bool, limit: Nat, four: Nat, three: Nat, c: M.Class, +b: B.Book) -> B.Book:
   match small:
@@ -154,8 +154,8 @@ def correct(+castling: Bool, +limit: Nat, +four: Nat, +three: Nat, +material: M.
   Equal.cong(L.WDL, Maybe<L.WDL>, v => Some{v}, Lower.score(t, p, C.clock(p)), V.value(p),
     Lower.score_correct(t, p, C.clock(p), {==}, generated(castling, limit, four, three, material)))
 
-def full(+castling: Bool, +c: M.Class) -> B.Book: generate(castling, Castle.width(castling, I.max_width(c)), Castle.width(castling, 25n), Castle.width(castling, 20n), c)
+def full(+castling: Bool, +c: M.Class) -> B.Book: generate(castling, Castle.width(castling, I.max_width(c)), 25n, 24n, c)
 
 def full_correct(+castling: Bool, +c: M.Class, +p: C.Position, root: A.Playable(c, p)) ->
     {probe(c, full(castling, c), p) == Some{V.value(p)} : Maybe<L.WDL>}:
-  correct(castling, Castle.width(castling, I.max_width(c)), Castle.width(castling, 25n), Castle.width(castling, 20n), c, p, root)
+  correct(castling, Castle.width(castling, I.max_width(c)), 25n, 24n, c, p, root)

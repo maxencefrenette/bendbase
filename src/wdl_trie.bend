@@ -6,6 +6,7 @@ import ../laws/laws.bend as L
 type Table is Data:
   Uniform{v: L.WDL}
   Fork{lo: Table, hi: Table}
+  Packed{levels_below: Nat, codes: U32}
 
 def equal(+a: L.WDL, +b: L.WDL) -> Maybe<&2, {a == b : L.WDL}>:
   match a b:
@@ -24,9 +25,36 @@ def join(a: Table, b: Table) -> Table:
     case Uniform{+v} Uniform{+w}: merge(v, w, equal(v, w))
     case _ _: Fork{a, b}
 
+# A packed leaf holds up to sixteen two-bit scores in depth-first order.
+def score_of(code: U32) -> L.WDL:
+  match code:
+    case 1: L.Win{}
+    case 2: L.Loss{}
+    case _: L.Draw{}
+
+def score(code: U32) -> L.WDL: score_of(U32.and(code, 3))
+
+def packed(n: Nat, code: U32) -> Table:
+  match n:
+    case 0n: Uniform{score(code)}
+    case 1n+j: Packed{j, code}
+
+def shift(j: Nat) -> Nat: U32.to_nat(U32.shln(2, j))
+
+def section(high: Bool, j: Nat, +code: U32) -> U32:
+  match high:
+    case False{}: code
+    case True{}: U32.shrn(code, shift(j))
+
+def packed_read(n: Nat, +code: U32, +k: Addr.Key) -> L.WDL:
+  match n:
+    case 0n: score(code)
+    case 1n++j: packed_read(j, section(Addr.odd(k), j, code), Addr.half(k))
+
 def child(high: Bool, t: Table) -> Table:
   match high t:
     case _ Uniform{v}: Uniform{v}
+    case +h Packed{+j, c}: packed(j, section(h, j, c))
     case False{} Fork{l, _}: l
     case True{} Fork{_, r}: r
 
@@ -39,7 +67,32 @@ def choose(high: Bool, a: Unit -> L.WDL, b: Unit -> L.WDL) -> L.WDL:
 def read(t: Table, +k: Addr.Key) -> L.WDL:
   match t:
     case Uniform{v}: v
+    case Packed{j, c}: packed_read(1n+j, c, k)
     case Fork{l, r}: choose(Addr.odd(k), u => read(l, Addr.half(k)), u => read(r, Addr.half(k)))
+
+# Four-man indices fit in one machine word. Walk them without allocating
+# a three-word address at each branch.
+def read_small(t: Table, +k: U32) -> L.WDL:
+  match t:
+    case Uniform{v}: v
+    case Packed{j, c}: packed_read(1n+j, c, Addr.small(k))
+    case Fork{l, r}: choose(Addr.odd(Addr.small(k)), u => read_small(l, U32.shr(k)), u => read_small(r, U32.shr(k)))
+
+def select_exact(+high: Bool, l: Unit -> L.WDL, r: Unit -> L.WDL, a: Unit -> L.WDL, b: Unit -> L.WDL,
+    lhs: {l(Unit{}) == a(Unit{}) : L.WDL}, rhs: {r(Unit{}) == b(Unit{}) : L.WDL}) ->
+    {choose(high, l, r) == choose(high, a, b) : L.WDL}:
+  match high:
+    case False{}: lhs
+    case True{}: rhs
+
+def small_exact(+t: Table, +k: U32) -> {read_small(t, k) == read(t, Addr.small(k)) : L.WDL}:
+  match t:
+    case Uniform{_}: {==}
+    case Packed{_, _}: {==}
+    case Fork{+l, +r}:
+      +next = U32.shr(k)
+      select_exact(Addr.odd(Addr.small(k)), u => read_small(l, next), u => read_small(r, next),
+        u => read(l, Addr.small(next)), u => read(r, Addr.small(next)), small_exact(l, next), small_exact(r, next))
 
 def merged(+v: L.WDL, +w: L.WDL, +eq: Maybe<&2, {v == w : L.WDL}>) ->
     {child(False{}, merge(v, w, eq)) == Uniform{v} : Table} & {child(True{}, merge(v, w, eq)) == Uniform{w} : Table}:
@@ -52,6 +105,8 @@ def joined(+a: Table, +b: Table) -> {child(False{}, join(a, b)) == a : Table} & 
     case Uniform{+v} Uniform{+w}: merged(v, w, equal(v, w))
     case Uniform{v} Fork{l, r}: ({==}, {==})
     case Fork{l, r} _: ({==}, {==})
+    case Uniform{_} Packed{_, _}: ({==}, {==})
+    case Packed{_, _} _: ({==}, {==})
 
 def next_prefix(high: Bool, bit: Addr.Key, prefix: Addr.Key) -> Addr.Key:
   match high:
@@ -85,9 +140,20 @@ def children(-score: @+key: Addr.Key -> L.WDL, +d: Nat, +bit: Addr.Key, +prefix:
     Good(score, 1n+d, bit, prefix, join(l, r)):
   children_with(score, d, bit, prefix, l, r, joined(l, r), lhs, rhs)
 
+def packed_exact(+n: Nat, +code: U32, +k: Addr.Key) -> {packed_read(n, code, k) == read(packed(n, code), k) : L.WDL}:
+  match n:
+    case 0n: {==}
+    case 1n+_: {==}
+
 def branch_read(+k: Addr.Key, +t: Table, +high: Bool, is_high: {Addr.odd(k) == high : Bool}) ->
     {read(t, k) == read(child(high, t), Addr.half(k)) : L.WDL}:
   match t high:
+    case Packed{+j, +c} False{}:
+      %Equal.sym(Bool, Addr.odd(k), False{}, is_high) : {packed_read(j, section(_, j, c), Addr.half(k)) == read(packed(j, section(False{}, j, c)), Addr.half(k)) : L.WDL}
+      packed_exact(j, section(False{}, j, c), Addr.half(k))
+    case Packed{+j, +c} True{}:
+      %Equal.sym(Bool, Addr.odd(k), True{}, is_high) : {packed_read(j, section(_, j, c), Addr.half(k)) == read(packed(j, section(True{}, j, c)), Addr.half(k)) : L.WDL}
+      packed_exact(j, section(True{}, j, c), Addr.half(k))
     case Uniform{v} True{}: {==}
     case Uniform{v} False{}: {==}
     case Fork{+l, +r} False{}:

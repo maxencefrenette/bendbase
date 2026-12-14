@@ -197,10 +197,20 @@ def build(width: Nat, make: @+prefix:U32 -> Layers.Table, four: @+pair:A.Pairing
     case A.Four{+pair}: FourMan{width, pair, four(pair)}
     case A.Pawns{+pair}: PawnTable{pair, pawn(pair)}
 
-def generate(+castling: Bool, material: A.Family) -> Tablebase:
+# Compact four-man rook tables include rights-bearing positions. Their
+# captures need the complete three-man rook table in either castling kind.
+def capture_width(family: A.Family, requested: Nat) -> Nat:
+  match family:
+    case A.Four{pair}: Bool.pick(Nat, A.has_rook(pair), 24n, requested)
+    case A.Pawns{A.Allied{_}}: 24n
+    case A.Pawns{A.Opposed{_}}: 24n
+    case _: requested
+
+def generate(+castling: Bool, +material: A.Family) -> Tablebase:
   +three = Castle.width(castling, 20n)
-  +four = Castle.width(castling, 25n)
-  build(four, Layers.generate(three, 100n, 0n), FT.generate(four, three), PT.generate(castling, Castle.width(castling, 19n), four, three), material)
+  +four = {25n : Nat}
+  +lower = capture_width(material, three)
+  build(four, Layers.generate(three, 100n, 0n), FT.generate(four, lower), PT.generate(castling, Castle.width(castling, 19n), four, lower), material)
 
 def generate_grouped(make: @+c:M.Class -> PC.Book, material: M.Class, supported: Bool) -> Tablebase:
   match supported:
@@ -598,9 +608,9 @@ def kings_correct(+p: C.Position, root: A.Playable(B.material(), p)) ->
       probe_value(~Laws.value, pos, probe_member(pos, (cls, admitted)), Equal.trans(Laws.WDL, PV.value(pos), F.value(pos), Laws.Draw{},
         PV.old_score(pos, PV.old(W.pieces(pos), bare_room(pos, inv))), invariant_value(pos, inv)))
 
-def four_correct(+width: Nat, four: @+pair:A.Pairing -> FT.Tables, +pair: A.Pairing, +p: C.Position, root: A.Playable(A.material(pair), p),
-    generated: @+a:A.Pairing -> @+q:C.Position -> A.Playable(A.material(a), q) -> {FT.probe(width, a, four(a), q) == Some{F.value(q)} : Maybe<Laws.WDL>}) ->
-    {FT.probe(width, pair, four(pair), p) == Some{PV.value(p)} : Maybe<Laws.WDL>}:
+def four_table_correct(+width: Nat, +tables: FT.Tables, +pair: A.Pairing, +p: C.Position, root: A.Playable(A.material(pair), p),
+    checked: @+q:C.Position -> A.Playable(A.material(pair), q) -> {FT.probe(width, pair, tables, q) == Some{F.value(q)} : Maybe<Laws.WDL>}) ->
+    {FT.probe(width, pair, tables, p) == Some{PV.value(p)} : Maybe<Laws.WDL>}:
   match p:
     case C.Pos{+b, +w, +r, +ep, +h}:
       (mat, ok) = root
@@ -608,8 +618,13 @@ def four_correct(+width: Nat, four: @+pair:A.Pairing -> FT.Tables, +pair: A.Pair
       +pos = {C.Pos{b, w, r, ep, h} : C.Position}
       two = Equal.trans(Nat, W.board(b), W.total(A.material(pair)), 2n, W.classified(b, A.material(pair), cls), A.two(pair))
       %Equal.sym(Laws.WDL, PV.value(pos), F.value(pos), PV.old_score(pos, PV.old(W.pieces(pos), two_bound(W.pieces(pos), two)))) :
-        {FT.probe(width, pair, four(pair), pos) == Some{_} : Maybe<Laws.WDL>}
-      generated(pair, pos, (cls, ok))
+        {FT.probe(width, pair, tables, pos) == Some{_} : Maybe<Laws.WDL>}
+      checked(pos, (cls, ok))
+
+def four_correct(+width: Nat, four: @+pair:A.Pairing -> FT.Tables, +pair: A.Pairing, +p: C.Position, root: A.Playable(A.material(pair), p),
+    generated: @+a:A.Pairing -> @+q:C.Position -> A.Playable(A.material(a), q) -> {FT.probe(width, a, four(a), q) == Some{F.value(q)} : Maybe<Laws.WDL>}) ->
+    {FT.probe(width, pair, four(pair), p) == Some{PV.value(p)} : Maybe<Laws.WDL>}:
+  four_table_correct(width, four(pair), pair, p, root, +q => admitted => generated(pair, q, admitted))
 
 def table_correct(+width: Nat, make: @+prefix:U32 -> Layers.Table, four: @+pair:A.Pairing -> FT.Tables, pawn: @+pair:A.PawnEnding -> PC.Book, +family: A.Family, +p: C.Position, root: A.Playable(A.domain(family), p),
     three_ok: @+piece:A.Piece -> @+q:C.Position -> A.Playable(A.single_material(piece), q) ->
@@ -628,10 +643,11 @@ def table_correct(+width: Nat, make: @+prefix:U32 -> Layers.Table, four: @+pair:
 def generated_correct(+castling: Bool, +family: A.Family, +p: C.Position, root: A.Playable(A.domain(family), p)) ->
     {probe_material(generate(castling, family), p) == Some{Laws.value(p)} : Maybe<Laws.WDL>}:
   +three = Castle.width(castling, 20n)
-  +four = Castle.width(castling, 25n)
+  +four = {25n : Nat}
   +pawn = Castle.width(castling, 19n)
-  table_correct(four, Layers.generate(three, 100n, 0n), FT.generate(four, three), PT.generate(castling, pawn, four, three),
-    family, p, root, QT.correct(three), FT.correct(four, three), PT.correct(castling, pawn, four, three))
+  +lower = capture_width(family, three)
+  table_correct(four, Layers.generate(three, 100n, 0n), FT.generate(four, lower), PT.generate(castling, pawn, four, lower),
+    family, p, root, QT.correct(three), FT.correct(four, lower), PT.correct(castling, pawn, four, lower))
 
 def checked_material(+castling: Bool, +material: M.Class, +p: C.Position, +supported: {Family.small_size(M.piece_count(material)) == True{} : Bool},
     playable: A.Playable(M.canonical(material), p)) ->

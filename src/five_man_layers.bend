@@ -11,7 +11,7 @@ import ./wdl_trie.bend as T
 # Only the previous and current compressed WDL planes span a whole class.
 def sweep(n: Nat, +bit: Addr.Key, +prefix: Addr.Key, +w: Nat, +s: I.Layout, +ep: U32, +cache: B.Stock, +h: Nat, +prev: T.Table) -> T.Table:
   match n:
-    case 0n: S.sweep(h, prev, S.vertex(w, s, ep, cache, prefix, I.enabled(s, prefix)))
+    case 0n: S.sweep(h, prev, S.vertex(w, s, ep, cache, prefix, S.enabled(s, prefix)))
     case 1n++d:
       +next = Addr.double(bit)
       a b = sweep(d, next, prefix, w, s, ep, cache, h, prev) sweep(d, next, Addr.combine(prefix, bit), w, s, ep, cache, h, prev)
@@ -36,7 +36,7 @@ def same_sweep(+n: Nat, +bit: Addr.Key, +prefix: Addr.Key, +w: Nat, +s: I.Layout
         {S.sweep(h, prev, graph) == T.join(_, sweep(d, next, right, w, s, ep, cache, h, prev)) : T.Table}
       %same_sweep(d, next, right, w, s, ep, cache, h, prev) :
         {S.sweep(h, prev, graph) == T.join(S.sweep(h, prev, S.graph(d, next, prefix, w, s, ep, cache)), _) : T.Table}
-      {==}
+      S.partition_sweep(h, prev, S.graph(d, next, prefix, w, s, ep, cache), S.graph(d, next, right, w, s, ep, cache))
 
 def swept(+n: Nat, +bit: Addr.Key, +prefix: Addr.Key, +w: Nat, +s: I.Layout, +ep: U32, +cache: B.Stock, +h: Nat, +prev: T.Table,
           under: {Nat.is_lt(h, 100n) == True{} : Bool}, valid: B.Valid(w, s, 64, 1n+h, prev), good: B.Sound(cache)) ->
