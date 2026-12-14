@@ -1,15 +1,15 @@
 import Base
-import ./laws/laws.bend as L
-import ./src/four_man_set.bend as Set
-import ./src/four_man_table.bend as Four
-import ./src/four_man_material.bend as A
-import ./src/pawn_schedule.bend as Plan
-import ./src/pawn_table.bend as Pawn
-import ./src/three_man_set.bend as Three
-import ./src/pawn_cache.bend as B
-import ./src/table_layout.bend as Plane
-import ./src/pawn_index.bend as I
-import ./src/wdl_trie.bend as T
+import ../laws/laws.bend as L
+import ../src/four_man_set.bend as Set
+import ../src/four_man_table.bend as Four
+import ../src/four_man_material.bend as A
+import ../src/pawn_schedule.bend as Plan
+import ../src/pawn_table.bend as Pawn
+import ../src/three_man_set.bend as Three
+import ../src/pawn_cache.bend as B
+import ../src/table_layout.bend as Plane
+import ../src/pawn_index.bend as I
+import ../src/wdl_trie.bend as T
 
 # Each plane fits a word. Fold into Nat after each plane so the whole-set
 # census can exceed 32 bits.

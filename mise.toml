@@ -14,7 +14,7 @@ description = "Generate and count the full three-man WDL tables"
 run = """
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-bend bench_three_man.bend -o "$work/generate"
+bend benchmarks/three_man.bend -o "$work/generate"
 time "$work/generate" +RTS --threads "${BEND_THREADS:-8}" -RTS
 """
 
@@ -23,6 +23,6 @@ description = "Generate and count the full four-man WDL tables"
 run = """
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-bend bench_four_man.bend -o "$work/generate"
+bend benchmarks/four_man.bend -o "$work/generate"
 time "$work/generate" +RTS --threads "${BEND_THREADS:-8}" -RTS
 """

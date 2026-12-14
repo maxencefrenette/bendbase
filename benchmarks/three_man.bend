@@ -1,9 +1,9 @@
 import Base
-import ./laws/laws.bend as L
-import ./src/three_man_set.bend as Tables
-import ./src/pawn_cache.bend as B
-import ./src/three_man_layers.bend as T
-import ./src/wdl_trie.bend as W
+import ../laws/laws.bend as L
+import ../src/three_man_set.bend as Tables
+import ../src/pawn_cache.bend as B
+import ../src/three_man_layers.bend as T
+import ../src/wdl_trie.bend as W
 
 # Count each in-memory WDL, expanding uniform pawn subtrees by their width.
 type Counts is Data:
