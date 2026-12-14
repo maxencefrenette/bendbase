@@ -129,10 +129,11 @@ law probe:
   for p: Chess.Position
   Maybe<WDL>
 
-# The full position, including en passant, determines the WDL within its table.
+# Probes at clock zero must account for en passant and the fifty-move rule.
 law tablebase_correct:
   for +p: Chess.Position
   for domain: Covered(p)
+  for zero: {Chess.clock(p) == 0n : Nat}
   {probe(generate(table_kind(p)), p) == Some{value(p)} : Maybe<WDL>}
 
 law wrong_castling:

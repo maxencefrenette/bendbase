@@ -4,7 +4,7 @@ Bendbase generates formally verified chess endgame tablebases in Bend 2. A probe
 
 ## What the proofs guarantee
 
-For every covered position `p`, the table for its material and castling rights must give the same result as optimal play.
+For every covered position `p` with a halfmove clock of zero, probing its table must give the same result as optimal play under the fifty-move rule.
 
 ```bend
 probe(generate(table_kind(p)), p) == Some{value(p)}
