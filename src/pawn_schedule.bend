@@ -105,3 +105,22 @@ def dependencies(g: Group) -> List<&2, Group>:
     case Lone{}: []
     case WithOfficer{_, _}: [Lone{}]
     case WithPawns{+a}: [Lone{}, WithOfficer{a, A.Queen{}}, WithOfficer{a, A.Rook{}}, WithOfficer{a, A.Bishop{}}, WithOfficer{a, A.Knight{}}]
+
+# A non-capturing push stays on its file. A capture or promotion uses a
+# different material group. Group mirror files together so every copy of
+# a position and its non-capturing children is local to one worker.
+def edge(+a: U32) -> U32:
+  +f = C.file(a)
+  C.choose(U32.is_lt(f, 4), f, U32.xor(f, 7))
+
+def file_sum(layout: I.Layout) -> U32:
+  match layout:
+    case I.Solo{_, a}: edge(a)
+    case I.WithPiece{_, a, _, _}: edge(a)
+    case I.WithPawn{_, a, _, b}: U32.add(edge(a), edge(b))
+
+def bucket(+bit: U32, +value: U32, xs: List<&2, I.Layout>) -> List<&2, I.Layout>:
+  match xs:
+    case Nil{}: []
+    case +s <> rest:
+      List.filter.put(I.Layout, s, bucket(bit, value, rest), U32.is_eq(U32.and(file_sum(s), bit), value))

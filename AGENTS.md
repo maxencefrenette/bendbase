@@ -1,5 +1,8 @@
 This codebase is in bend, which lets us prove correctness instead of using tests.
 
+## Human-facing documentation and replies
+- Keep `src/` for agents only. Never link to files there or ask readers to inspect them.
+
 ## When using Bend
 - Run `bend guide` to learn it
 - The chess and tablebase laws live in `laws/`. Get explicit human approval before editing any file there.

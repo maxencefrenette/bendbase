@@ -1,4 +1,5 @@
 import Base
+import ../src/officer_atlas.bend as Atlas
 import ../laws/laws.bend as L
 import ../src/four_man_set.bend as Set
 import ../src/four_man_table.bend as Four
@@ -48,6 +49,9 @@ def count(t: T.Table, +slots: U32) -> Counts:
     case T.Packed{3n, c}: word(c, slots)
     case T.Packed{j, c}: packed(1n+j, c, slots)
     case T.Uniform{v}: values(v, U32.to_nat(slots))
+    case T.Quad{a, b, c, d}:
+      +quarter = U32.shr(U32.shr(slots))
+      add(add(count(a, quarter), count(b, quarter)), add(count(c, quarter), count(d, quarter)))
     case T.Fork{l, r}:
       +half = U32.shr(slots)
       add(count(l, half), count(r, half))
@@ -142,7 +146,7 @@ def group(g: Plan.Group) -> String:
     case Plan.WithPawns{False{}}: "KPvKP"
 
 def progress(start: Nat, action: String) -> IO(Unit):
-  IO.bind(Nat, Unit, IO.now(), now => IO.print_err("[" ++ Nat.show(Nat.div(Nat.sub(now, start), 1000n)) ++ " s] " ++ action))
+  IO.bind(Nat, Unit, IO.now(), now => IO.print_err("[" ++ Nat.show(Nat.sub(now, start)) ++ " ms] " ++ action))
 
 def pawns(xs: List<&2, Plan.Group>, b: B.Book, +start: Nat) -> IO(Unit):
   match xs:
@@ -152,15 +156,16 @@ def pawns(xs: List<&2, Plan.Group>, b: B.Book, +start: Nat) -> IO(Unit):
     case +g <> rest:
       IO.bind(Unit, Unit, progress(start, "Generating " ++ group(g)), u => pawns(rest, Set.groups([g], b), start))
 
-def pairs(xs: List<&2, A.Pairing>, done: List<&2, Plan.Group>, +base: B.Book, b: B.Book, +start: Nat) -> IO(Unit):
+def pairs(+checks: Atlas.Checks, xs: List<&2, A.Pairing>, done: List<&2, Plan.Group>, +base: B.Book, b: B.Book, +start: Nat) -> IO(Unit):
   match xs:
     case Nil{}: pawns(done, b, start)
     case +p <> rest:
-      IO.bind(Unit, Unit, progress(start, "Generating " ++ name(p)), u => pairs(rest, done, base, Pawn.pairs([p], 25n, base, b), start))
+      IO.bind(Unit, Unit, progress(start, "Generating " ++ name(p)), u => pairs(checks, rest, done, base, Pawn.batch(checks, [p], 25n, base, b), start))
 
-def run(+base: B.Book, start: Nat) -> IO(Unit):
+def run(+base: B.Book, +start: Nat) -> IO(Unit):
   +xs = Plan.officers()
-  pairs(Set.officers(xs), Set.pawn_groups(xs), base, base, start)
+  IO.bind(Unit, Unit, progress(start, "Preparing pawnless symmetries"), u =>
+    pairs(Atlas.prepare(25n), Set.officers(xs), Set.pawn_groups(xs), base, base, start))
 
 def main() -> IO(Unit):
   IO.bind(Nat, Unit, IO.now(), +start => IO.bind(Unit, Unit, progress(start, "Generating three-man dependencies"), u => run(Three.generate(), start)))

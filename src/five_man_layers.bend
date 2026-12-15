@@ -4,6 +4,7 @@ import ../laws/laws.bend as L
 import ./table_layout.bend as I
 import ./pawn_cache.bend as B
 import ./pawn_layers.bend as S
+import ./four_man_layers.bend as G
 import ./wdl_trie.bend as T
 
 # For large material classes, build and consume each
@@ -27,7 +28,9 @@ def layers(n: Nat, +h: Nat, +w: Nat, +s: I.Layout, +cache: B.Stock) -> T.Table:
 def same_sweep(+n: Nat, +bit: Addr.Key, +prefix: Addr.Key, +w: Nat, +s: I.Layout, +ep: U32, +cache: B.Stock, +h: Nat, +prev: T.Table) ->
     {S.sweep(h, prev, S.graph(n, bit, prefix, w, s, ep, cache)) == sweep(n, bit, prefix, w, s, ep, cache, h, prev) : T.Table}:
   match n:
-    case 0n: {==}
+    case 0n:
+      Equal.cong(G.Graph, T.Table, g => S.sweep(h, prev, g), S.graph(0n, bit, prefix, w, s, ep, cache),
+        S.vertex(w, s, ep, cache, prefix, S.enabled(s, prefix)), S.singleton(bit, prefix, w, s, ep, cache))
     case 1n++d:
       +next = Addr.double(bit)
       +right = Addr.combine(prefix, bit)

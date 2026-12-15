@@ -1,4 +1,5 @@
 import Base
+import ./previous_mover.bend as PreviousMover
 import ./table_address.bend as Addr
 import ../laws/move_rules.bend as C
 import ./castling.bend as Castle
@@ -59,9 +60,9 @@ def stored_rights(layout: Layout, k: Addr.Key) -> U32:
     case Layout{True{}, FixedPawns{Pawns.WithPiece{_, _, _, Officer.Rook{}}}}: Pawns.reserved(Addr.low(k))
     case Layout{True{}, _}: U32.and(Addr.low(k), 15)
 
-def board_key(+layout: Layout, k: Addr.Key) -> Addr.Key:
+def board_key(+layout: Layout, +k: Addr.Key) -> Addr.Key:
   match layout:
-    case Layout{_, FixedPawns{+s}}: Addr.small(Pawns.orient_mobile(Pawns.mirrored(s), s, Addr.low(stored_board(layout, k))))
+    case Layout{_, FixedPawns{+s}}: Addr.small(Pawns.orient_mobile(Pawns.mirrored(s), s, Addr.low(stored_board(layout, k)), stored_rights(layout, k)))
     case Layout{_, Grouped{_, _}}: stored_board(layout, k)
 
 def rights(+layout: Layout, k: Addr.Key) -> U32:
@@ -79,9 +80,9 @@ def packed_key(castle: Bool, s: Pawns.Layout, mobile: U32, rights: U32) -> Addr.
     case True{} Pawns.WithPiece{_, _, _, Officer.Rook{}}: Addr.small(Pawns.reserve(mobile, rights))
     case True{} _: Addr.with_rights(Addr.small(mobile), rights)
 
-def fixed_key(castle: Bool, +s: Pawns.Layout, mobile: U32, r: U32) -> Addr.Key:
+def fixed_key(castle: Bool, +s: Pawns.Layout, mobile: U32, +r: U32) -> Addr.Key:
   +flip = Pawns.mirrored(s)
-  packed_key(castle, s, Pawns.orient_mobile(flip, s, mobile), Pawns.orient_rights(flip, r))
+  packed_key(castle, s, Pawns.orient_mobile(flip, s, mobile, r), Pawns.orient_rights(flip, r))
 
 def grouped_key(castle: Bool, gs: Material.Groups, +p: C.Position) -> Addr.Key:
   match castle:
@@ -118,8 +119,11 @@ def candidate(+s: Layout, +address: Addr.Key) -> Bool:
       +k = board_key(s, address)
       distinct(s, k) && flags(pieces, rights(s, address), Addr.low(k))
 
-def allowed(+s: Layout, +k: Addr.Key, +p: C.Position) -> Bool:
+def available(+s: Layout, +k: Addr.Key, +p: C.Position) -> Bool:
   valid_board(s, k, p) && Bool.not(V.legacy(W.pieces(p)))
+
+def allowed(s: Layout, k: Addr.Key, +p: C.Position) -> Bool:
+  available(s, k, p) && PreviousMover.safe(p)
 
 def usable(+layout: Layout, +k: Addr.Key, p: C.Position) -> Bool:
   Edges.gate(candidate(layout, k), u => allowed(layout, k, p))

@@ -1,4 +1,7 @@
 import Base
+import ./sparse_moves.bend as S
+import ./sparse_index.bend as X
+import ./three_man_sparse.bend as Sparse
 import ../laws/move_rules.bend as C
 import ../laws/laws.bend as L
 import ./four_man_material.bend as M
@@ -44,6 +47,77 @@ def select(cache: Cache, k: U32) -> T.Table:
 def score(c: Cache, +p: C.Position) -> L.WDL:
   +q = G.clocked(p, 0n)
   T.cached(100n, 0n, select(c, I.key(q)), q)
+
+# A zeroing move always reads the clock-zero entry. Compare the decoded
+# board before trusting the key, just as in T.read.
+def resolve(ok: Bool, q: S.Position, v: L.WDL) -> L.WDL:
+  match ok:
+    case True{}: v
+    case False{}: V.at_depth(100n, G.clocked(S.expand(q), 0n))
+
+def resolved(+ok: Bool, +q: S.Position, +v: L.WDL) ->
+    {resolve(ok, q, v) == T.resolve(G.clocked(S.expand(q), 0n), 100n, v, ok) : L.WDL}:
+  match ok:
+    case True{}: {==}
+    case False{}: {==}
+
+def read(+q: S.Position, row: Maybe<&2, T.Entry>) -> L.WDL:
+  match row:
+    case None{}: V.at_depth(100n, G.clocked(S.expand(q), 0n))
+    case Some{T.Row{k, v}}: resolve(X.equal(q, Sparse.position(k)), q, v)
+
+def read_exact(+q: S.Position, +row: Maybe<&2, T.Entry>) ->
+    {read(q, row) == T.read(100n, 0n, G.clocked(S.expand(q), 0n), row) : L.WDL}:
+  match row:
+    case None{}: {==}
+    case Some{T.Row{+k, +v}}:
+      +p = G.clocked(S.expand(q), 0n)
+      %Sparse.decoded(k) : {read(q, row) == T.resolve(p, 100n, v, I.same_position(p, _)) : L.WDL}
+      %X.equal_exact(q, Sparse.position(k)) : {read(q, row) == T.resolve(p, 100n, v, _) : L.WDL}
+      resolved(X.equal(q, Sparse.position(k)), q, v)
+
+def key_exact(+q: S.Position) -> {Sparse.key(q) == I.key(G.clocked(S.expand(q), 0n)) : U32}:
+  match q:
+    case S.Pos{_, _, _, _, _}: Sparse.key_exact(q)
+
+def cached(t: T.Table, +q: S.Position) -> L.WDL:
+  read(q, T.find(t, Sparse.key(q)))
+
+def cached_exact(+t: T.Table, +q: S.Position) ->
+    {cached(t, q) == T.cached(100n, 0n, t, G.clocked(S.expand(q), 0n)) : L.WDL}:
+  %key_exact(q) : {cached(t, q) == T.read(100n, 0n, G.clocked(S.expand(q), 0n), T.find(t, _)) : L.WDL}
+  read_exact(q, T.find(t, Sparse.key(q)))
+
+def find_in(first: Bool, a: T.Table, b: T.Table, k: U32) -> Maybe<&2, T.Entry>:
+  match first:
+    case True{}: T.find(a, k)
+    case False{}: T.find(b, k)
+
+def find_in_exact(+first: Bool, +a: T.Table, +b: T.Table, +k: U32) ->
+    {find_in(first, a, b, k) == T.find(pick(first, a, b), k) : Maybe<&2, T.Entry>}:
+  match first:
+    case True{}: {==}
+    case False{}: {==}
+
+def find(c: Cache, +k: U32) -> Maybe<&2, T.Entry>:
+  match c:
+    case Single{t}: T.find(t, k)
+    case Double{x, a, b}: find_in(U32.is_eq(I.piece_code(x), I.piece_code(k)), a, b, k)
+
+def found(+c: Cache, +k: U32) -> {find(c, k) == T.find(select(c, k), k) : Maybe<&2, T.Entry>}:
+  match c:
+    case Single{_}: {==}
+    case Double{+x, +a, +b}: find_in_exact(U32.is_eq(I.piece_code(x), I.piece_code(k)), a, b, k)
+
+def sparse(+c: Cache, +q: S.Position) -> L.WDL:
+  +k = Sparse.key(q)
+  read(q, find(c, k))
+
+def sparse_exact(+c: Cache, +q: S.Position) -> {sparse(c, q) == score(c, S.expand(q)) : L.WDL}:
+  %key_exact(q) : {sparse(c, q) == T.cached(100n, 0n, select(c, _), G.clocked(S.expand(q), 0n)) : L.WDL}
+  +k = Sparse.key(q)
+  %Equal.sym(Maybe<&2, T.Entry>, find(c, k), T.find(select(c, k), k), found(c, k)) : {read(q, _) == T.cached(100n, 0n, select(c, k), G.clocked(S.expand(q), 0n)) : L.WDL}
+  cached_exact(select(c, k), q)
 
 def Good(c: Cache) -> Data:
   match c:

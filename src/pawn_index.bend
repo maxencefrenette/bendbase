@@ -54,24 +54,53 @@ def reflected(s: Layout) -> Layout:
     case WithPiece{w, a, v, k}: WithPiece{Bool.not(w), Reflect.square(a), Bool.not(v), k}
     case WithPawn{w, a, v, b}: ordered(Bool.not(w), Reflect.square(a), Bool.not(v), Reflect.square(b))
 
-# A lone pawn retains the three-man indexing. For four men, White owns the
-# first pawn in an allied pair. Opposed pawns break ties by directory key.
-def second_army(opposed: Bool, white: Bool, +s: Layout) -> Bool:
+# Rank reflection exchanges colors. File reflection does not. Keep the
+# choice of file orientation invariant under a change of colors.
+def across(s: Layout) -> Layout:
+  match s:
+    case Solo{w, a}: Solo{w, U32.xor(a, 7)}
+    case WithPiece{w, a, v, k}: WithPiece{w, U32.xor(a, 7), v, k}
+    case WithPawn{w, a, v, b}: ordered(w, U32.xor(a, 7), v, U32.xor(b, 7))
+
+def file_order(s: Layout) -> U32:
+  match s:
+    case Solo{_, a}: U32.shl(C.file(a))
+    case WithPiece{_, a, _, _}: U32.shl(C.file(a))
+    case WithPawn{_, a, _, b}: U32.add(C.file(a), C.file(b))
+
+def wing(s: Layout) -> Bool: U32.is_gt(file_order(s), 7)
+
+# When the two pawns have the same distance to promotion, use the
+# canonical files to break the tie. On opposite files only pair colors.
+def second_army(opposed: Bool, white: Bool, +a: U32, +b: U32) -> Bool:
   match opposed:
     case False{}: Bool.not(white)
-    case True{}: U32.is_gt(id(s), id(reflected(s)))
+    case True{}:
+      +mask = C.choose(U32.is_gt(U32.add(C.file(a), C.file(b)), 7), 7, 0)
+      U32.is_gt(U32.xor(b, mask), U32.xor(Reflect.square(a), mask))
 
-def mirrored(+s: Layout) -> Bool:
+def mirrored(s: Layout) -> Bool:
   match s:
-    case Solo{_, _}: False{}
+    case Solo{w, _}: Bool.not(w)
     case WithPiece{w, _, _, _}: Bool.not(w)
-    case WithPawn{+w, _, v, _}: second_army(Bool.xor(w, v), w, s)
+    case WithPawn{+w, a, v, b}: second_army(Bool.xor(w, v), w, a, b)
 
-def orient_mobile(flip: Bool, s: Layout, k: U32) -> U32:
+def by_color(flip: Bool, s: Layout, k: U32) -> U32:
   match flip s:
     case False{} _: k
     case True{} WithPiece{_, _, _, _}: Reflect.mobile(k)
     case True{} _: Reflect.kings(k)
+
+# Castling slots always retain their physical files. A king or rook move
+# which loses the last right enters the ordinary reflected address space.
+def by_file(flip: Bool, s: Layout, k: U32) -> U32:
+  match flip s:
+    case False{} _: k
+    case True{} WithPiece{_, _, _, _}: U32.xor(k, 58254)
+    case True{} _: U32.xor(k, 910)
+
+def orient_mobile(flip: Bool, +s: Layout, k: U32, r: U32) -> U32:
+  by_file(wing(s) && U32.is_eq(r, 0), s, by_color(flip, s, k))
 
 def orient_rights(flip: Bool, r: U32) -> U32:
   match flip:
@@ -142,12 +171,16 @@ def add(w: Bool, s: U32, k: C.KindOfMan, men: Men) -> Men:
     case Two{v, d, j, u, e, l}: Grouped{[token(w, s, k), token(v, d, j), token(u, e, l)]}
     case Grouped{xs}: Grouped{token(w, s, k) <> xs}
 
+def include(w: Bool, s: U32, k: C.KindOfMan, rest: Men) -> Men:
+  match k:
+    case C.King{}: rest
+    case x: add(w, s, x, rest)
+
 def men(b: C.Board, +s: U32) -> Men:
   match b:
     case Nil{}: Empty{}
     case C.Vacant{} <> t: men(t, U32.inc(s))
-    case C.Man{_, C.King{}} <> t: men(t, U32.inc(s))
-    case C.Man{w, k} <> t: add(w, s, k, men(t, U32.inc(s)))
+    case C.Man{w, k} <> t: include(w, s, k, men(t, U32.inc(s)))
 
 # In a one-rook pawn slice a castling right fixes the rook and its king.
 # Store the free king and turn in slots where the two kings would coincide.

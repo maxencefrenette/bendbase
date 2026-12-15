@@ -1,285 +1,133 @@
 import Base
+import ./move_targets.bend as Targets
 import ../laws/move_rules.bend as C
-import ../laws/laws.bend as L
+import ./retrograde_links.bend as Links
 import ./four_man_graph.bend as D
 import ./four_man_index.bend as I
 import ./four_man_layers.bend as G
-import ./four_man_sparse_edges.bend as Edges
 import ./four_man_material.bend as M
 import ./table_address.bend as A
 import ./capture_tables.bend as Lower
 import ./graph_profiles.bend as Q
 import ./rank_array.bend as Ranks
 import ./clock_profile.bend as P
+import ./retrograde_masks.bend as Mask
 
-type Work is Type:
-  Work{masks: Array<U32>, extra: Array<List<&2, U32>>, counts: Array<U32>, labels: Array<U32>, wave: List<&2, U32>}
+# The representative king lies in the 4 x 4 quarter board, so its file
+# and rank need two bits each. The b1 code is outside the triangle and
+# stores castling slots: the two equal six-bit tags need only one copy.
+def compact_index(+k: U32, +rights: U32) -> U32:
+  match rights:
+    case 0: U32.or(U32.and(k, 7), U32.or(U32.and(U32.shr(k), 24), U32.shln(U32.shrn(k, 7n), 5n)))
+    case _:
+      +key = I.reserve(k, rights)
+      U32.or(U32.or(U32.and(key, 1), 2), U32.shln(U32.shrn(key, 7n), 5n))
 
-def start() -> Work:
-  Work{Array.new(U32, 28n, 0), Array.new(List<&2, U32>, 25n, []), Array.new(U32, 25n, 0), Array.new(U32, 25n, 0), []}
-
-def offset(field: U32) -> Nat: U32.to_nat((1 + 6 * field : U32))
-
-def replace(+k: U32, +shift: Nat, s: U32) -> U32:
-  U32.or(U32.and(k, U32.not(U32.shln(63, shift))), U32.shln(s, shift))
-
-def order(+k: U32, need: Bool) -> U32:
-  match need:
-    case False{}: k
-    case True{}: replace(replace(k, 13n, I.square(k, 19n)), 19n, I.square(k, 13n))
-
-def canonical(+k: U32, sorted: Bool) -> U32:
-  order(k, sorted && U32.is_lt(I.square(k, 19n), I.square(k, 13n)))
+# The graph fixes both kings first. Keep its 4096 officer placements
+# contiguous during edge indexing, retrograde propagation and expansion.
+def index(+k: U32) -> U32:
+  +v = compact_index(k, U32.shrn(k, 25n))
+  U32.or(U32.shln(U32.and(v, 1), 22n), U32.or(U32.shln(U32.and(v, 2046), 11n), U32.shrn(v, 11n)))
 
 # With no pawns or castling rights, reflections and rotations preserve play.
 # Orient the white king in one board octant for the distance proposal. The
-# certificate still checks every address in the original orientation.
-def triangle(+king: U32) -> Bool:
-  U32.is_lt(C.rank(king), 4) && U32.is_le(C.file(king), C.rank(king))
+# checker validates each reuse against the decoded placements.
+# A king on the long diagonal leaves one reflection undecided. The
+# other king breaks that tie, so only one of the two regions is solved.
+def transpose(+white: U32, +black: U32) -> Bool:
+  U32.is_lt(C.rank(white), C.file(white)) ||
+    (U32.is_eq(C.rank(white), C.file(white)) && U32.is_lt(C.rank(black), C.file(black)))
 
-def transform(+s: U32, mask: U32, swap: Bool) -> U32:
-  +v = U32.xor(s, mask)
-  C.choose(swap, U32.or(U32.shln(C.file(v), 3n), C.rank(v)), v)
+def triangle(+white: U32, black: U32) -> Bool:
+  U32.is_lt(C.rank(white), 4) && Bool.not(transpose(white, black))
 
-def orient(keep: Bool, +k: U32, +wk: U32, sort: Bool) -> U32:
+def reflection(+wk: U32) -> U32:
+  U32.or(C.choose(U32.is_ge(C.file(wk), 4), 7, 0), C.choose(U32.is_ge(C.rank(wk), 4), 56, 0))
+
+def swap_axes(+wk: U32, bk: U32, +mask: U32) -> Bool:
+  transpose(U32.xor(wk, mask), U32.xor(bk, mask))
+
+# Each square has a three-bit file and rank. Repeat the same reflection
+# in all four six-bit fields before optionally exchanging files and ranks.
+def transform(+k: U32, mask: U32, swap: Bool) -> U32:
+  +fields = {532610 : U32}  # 1 at each field start (bits 1, 7, 13, 19)
+  +files = U32.mul(7, fields)
+  +v = U32.xor(k, U32.mul(mask, fields))
+  +other = U32.or(U32.shln(U32.and(v, files), 3n), U32.and(U32.shrn(v, 3n), files))
+  C.choose(swap, U32.or(U32.and(v, 1), other), v)
+
+def orient(keep: Bool, +k: U32, +wk: U32, bk: U32, sort: Bool) -> U32:
   match keep:
     case True{}: k
     case False{}:
-      +mask = U32.or(C.choose(U32.is_ge(C.file(wk), 4), 7, 0), C.choose(U32.is_ge(C.rank(wk), 4), 56, 0))
-      +reflected = U32.xor(wk, mask)
-      +swap = U32.is_lt(C.rank(reflected), C.file(reflected))
-      canonical(U32.or(U32.and(k, 1), U32.or(U32.shln(transform(wk, mask, swap), 1n),
-        U32.or(U32.shln(transform(I.square(k, 7n), mask, swap), 7n), U32.or(U32.shln(transform(I.square(k, 13n), mask, swap), 13n),
-          U32.shln(transform(I.square(k, 19n), mask, swap), 19n))))), sort)
+      +mask = reflection(wk)
+      Mask.canonical(transform(k, mask, swap_axes(wk, bk, mask)), sort)
 
 def representative(+k: U32, sort: Bool) -> U32:
   +wk = I.square(k, 1n)
-  orient(U32.is_ne(U32.shrn(k, 25n), 0) || triangle(wk), k, wk, sort)
+  +bk = I.square(k, 7n)
+  orient(U32.is_ne(U32.shrn(k, 25n), 0) || triangle(wk, bk), k, wk, bk, sort)
 
-def back(+child: U32, field: U32, from: U32, sorted: Bool) -> U32:
-  canonical(replace(U32.xor(child, 1), offset(field), from), sorted)
-
-# For an ordinary quiet move, all reverse moves of one man fit in 64 bits.
-# Castling and changes of rights go through the sparse list.
-type Link is Data:
-  Origin{field: U32, square: U32}
-  Exceptional{}
-
-def reordered(+p: U32, +q: U32, sorted: Bool) -> Link:
-  match sorted:
-    case False{}: Exceptional{}
-    case True{}:
-      +x = I.square(p, 13n)
-      +y = I.square(p, 19n)
-      Bool.pick(Link, U32.is_eq(back(q, 3, x, True{}), p), Origin{3, x},
-        Bool.pick(Link, U32.is_eq(back(q, 2, y, True{}), p), Origin{2, y}, Exceptional{}))
-
-def field_of(d: U32) -> U32:
-  +bit = U32.from_nat(U32.ctz(d))
-  U32.div(U32.sub(bit, 1), 6)
-
-def regular(ok: Bool, +p: U32, q: U32, sorted: Bool, +field: U32) -> Link:
-  match ok:
-    case True{}: Origin{field, I.square(p, offset(field))}
-    case False{}: reordered(p, q, sorted)
-
-def direction(+p: U32, +q: U32, sorted: Bool, +diff: U32) -> Link:
-  +field = field_of(diff)
-  mask = U32.shln(63, offset(field))
-  regular(U32.is_lt(field, 4) && U32.is_eq(U32.and(diff, U32.not(mask)), 0), p, q, sorted, field)
-
-def append_parent(+i: U32, k: U32, read: Array<List<&2, U32>> & List<&2, U32>) -> Array<List<&2, U32>>:
-  (a, xs) = read
-  Array.set(List<&2, U32>, a, i, k <> xs)
-
-# Two distinct moves can reach the same representative. Preserve their
-# multiplicity so both count toward a forced loss.
-def duplicate(on: Bool, +index: U32, parent: U32, e: Array<List<&2, U32>>) -> Array<List<&2, U32>>:
-  match on:
-    case False{}: e
-    case True{}: append_parent(index, parent, Array.get(List<&2, U32>, e, index))
-
-def marked(i: U32, +bit: U32, index: U32, parent: U32, e: Array<List<&2, U32>>, c: Array<U32>, a: Array<U32>, q: List<&2, U32>, read: Array<U32> & U32) -> Work:
-  (m, +old) = read
-  Work{Array.set(U32, m, i, U32.or(old, bit)), duplicate(U32.is_ne(U32.and(old, bit), 0), index, parent, e), c, a, q}
-
-def put_link(kind: Link, +parent: U32, +index: U32, w: Work) -> Work:
-  match kind w:
-    case Origin{field, +s} Work{m, e, c, a, q}:
-      +i = U32.or(U32.shln(index, 3n), U32.or(U32.shl(field), U32.shrn(s, 5n)))
-      marked(i, U32.shln(1, U32.to_nat(U32.and(s, 31))), index, parent, e, c, a, q, m[i])
-    case Exceptional{} Work{m, e, c, a, q}:
-      Work{m, append_parent(index, parent, Array.get(List<&2, U32>, e, index)), c, a, q}
-
-def link(+compact: Bool, +sorted: Bool, +p: U32, stored: U32, w: Work) -> Work:
+def link(+compact: Bool, +sorted: Bool, +p: U32, stored: U32, w: Mask.Work) -> Mask.Work:
   +q = representative(I.expand_slot(compact, stored), sorted)
-  put_link(direction(p, q, sorted, U32.xor(p, U32.xor(q, 1))), p, I.slot(q), w)
+  Mask.put_link(Mask.direction(p, q, sorted, U32.xor(p, U32.xor(q, 1))), p, index(q), w)
 
-def label(+k: U32, code: U32, w: Work) -> Work:
-  match w:
-    case Work{m, e, c, a, q}: Work{m, e, c, Array.set(U32, a, I.slot(k), code), k <> q}
+def index_graph(g: G.Graph, compact: Bool, sorted: Bool, k: U32, bit: U32, w: Mask.Work) -> Mask.Work:
+  Links.index_graph(~index, ~link, g, compact, sorted, k, bit, w)
 
-def seed(+k: U32, +n: U32, won: Bool, w: Work) -> Work:
-  match n won:
-    case _ True{}: label(k, 1, w)
-    case 0 False{}: label(k, 2, w)
-    case _ False{}:
-      Work{m, e, c, a, q} = w
-      Work{m, e, Array.set(U32, c, I.slot(k), n), a, q}
+# The turn and both kings occupy the first thirteen levels of the trie.
+# For a full 25-bit table this fixes whether a region contains direct
+# equations, so most branches can stop before enumerating the officers.
+def direct(+s: D.Layout, +k: A.Key) -> Bool:
+  +raw = D.frame(s, k)
+  triangle(I.square(raw, 1n), I.square(raw, 7n)) || U32.is_ne(U32.shrn(raw, 25n), 0) || Bool.not(D.candidates(s, k))
 
-def edges(+compact: Bool, +sorted: Bool, +k: U32, xs: D.Edges, +n: U32, won: Bool, w: Work) -> Work:
-  match xs:
-    case D.End{}: seed(k, n, won, w)
-    case D.Fixed{L.Loss{}, t}: edges(compact, sorted, k, t, n, True{}, w)
-    case D.Fixed{L.Win{}, t}: edges(compact, sorted, k, t, n, won, w)
-    case D.Fixed{L.Draw{}, t}: edges(compact, sorted, k, t, U32.inc(n), won, w)
-    case D.Other{_, _, t}: edges(compact, sorted, k, t, U32.inc(n), won, w)
-    case D.Wide{_, t}: edges(compact, sorted, k, t, U32.inc(n), won, w)
-    case D.Indexed{a, t}: edges(compact, sorted, k, t, U32.inc(n), won, link(compact, sorted, k, a, w))
-    case D.TwoKeys{a, b, t}: edges(compact, sorted, k, t, U32.add(n, 2), won, link(compact, sorted, k, b, link(compact, sorted, k, a, w)))
-    case D.ThreeKeys{a, b, c, t}: edges(compact, sorted, k, t, U32.add(n, 3), won, link(compact, sorted, k, c, link(compact, sorted, k, b, link(compact, sorted, k, a, w))))
-    case D.FourKeys{a, b, c, d, t}: edges(compact, sorted, k, t, U32.add(n, 4), won, link(compact, sorted, k, d, link(compact, sorted, k, c, link(compact, sorted, k, b, link(compact, sorted, k, a, w)))))
+def skip(+n: Nat, +k: A.Key) -> Bool:
+  +j = A.low(k)
+  +w = I.square(j, 1n)
+  Nat.is_eq(n, 12n) && Bool.not(triangle(w, I.square(j, 7n))) && U32.is_ne(w, I.square(j, 7n))
 
-def index_graph(g: G.Graph, +compact: Bool, +sorted: Bool, +k: U32, +stride: U32, w: Work) -> Work:
-  match g:
-    case G.Outside{}: w
-    case G.Vertex{False{}, False{}, _}: w
-    case G.Vertex{False{}, True{}, _}: label(I.expand_slot(compact, k), 2, w)
-    case G.Vertex{True{}, _, xs}: edges(compact, sorted, I.expand_slot(compact, k), xs, 0, False{}, w)
-    case G.Partition{l, r}:
-      +next = U32.shl(stride)
-      index_graph(r, compact, sorted, U32.or(k, stride), next, index_graph(l, compact, sorted, k, next, w))
+def build(book: Targets.Table, omit: Bool, n: Nat, bit: A.Key, k: A.Key, s: D.Layout, cache: Lower.Cache) -> G.Graph:
+  match omit:
+    case True{}: G.Outside{}
+    case False{}: G.grow(book, n, bit, k, s, cache)
 
-def vertex(on: Bool, +s: D.Layout, cache: Lower.Cache, +k: A.Key) -> G.Graph:
-  match on:
-    case False{}: G.Outside{}
-    case True{}: G.vertex(s, cache, k, Edges.enabled(s, k))
+def block(omit: Bool, n: Nat, bit: A.Key, k: A.Key, s: D.Layout, cache: Lower.Cache) -> G.Graph:
+  build(Targets.Empty{}, omit, n, bit, k, s, cache)
 
-def tile_graph(n: Nat, +bit: U32, +stored: U32, +s: D.Layout, +cache: Lower.Cache) -> G.Graph:
-  match n:
-    case 0n:
-      +k = A.small(stored)
-      +raw = D.frame(s, k)
-      vertex(U32.is_ne(U32.shrn(raw, 25n), 0) || triangle(I.square(raw, 1n)), s, cache, k)
-    case 1n++j:
-      +next = U32.shl(bit)
-      l r = tile_graph(j, next, stored, s, cache) tile_graph(j, next, U32.or(stored, bit), s, cache)
+def built(+size: Nat, +omit: Bool, +n: Nat, +bit: A.Key, +k: A.Key, +s: D.Layout, +cache: Lower.Cache) ->
+    {build(Targets.table(size), omit, n, bit, k, s, cache) == block(omit, n, bit, k, s, cache) : G.Graph}:
+  match omit:
+    case True{}: {==}
+    case False{}: G.grown(size, n, bit, k, s, cache)
+
+def rows(+book: Targets.Table, low: Nat, +n: Nat, +bit: A.Key, +k: A.Key, +s: D.Layout, +cache: Lower.Cache) -> G.Graph:
+  match low n:
+    case 0n _: build(book, skip(n, k), n, bit, k, s, cache)
+    case 1n+_ 0n: G.graph(0n, bit, k, s, cache)
+    case 1n++i 1n++d:
+      +next = A.double(bit)
+      l r = rows(book, i, d, next, k, s, cache) rows(book, i, d, next, A.combine(k, bit), s, cache)
       G.partition(l, r)
 
-def tile(+compact: Bool, +s: D.Layout, +cache: Lower.Cache, +sort: Bool, +k: U32, w: Work) -> Work:
-  index_graph(tile_graph(13n, 1, k, s, cache), compact, sort, k, 1, w)
+def grid(low: Nat, n: Nat, bit: A.Key, k: A.Key, s: D.Layout, cache: Lower.Cache) -> G.Graph:
+  rows(Targets.Empty{}, low, n, bit, k, s, cache)
 
-# The officer squares, unlike the king squares, are fixed throughout a tile.
-# Only rook corners can admit any of the four rights.
-def corner_bits(piece: M.Piece, +w: Bool, s: U32) -> U32:
-  I.rook_right(piece, w, C.choose(w, 4, 60), s)
+def prepared(+size: Nat, +low: Nat, +n: Nat, +bit: A.Key, +k: A.Key, +s: D.Layout, +cache: Lower.Cache) ->
+    {rows(Targets.table(size), low, n, bit, k, s, cache) == grid(low, n, bit, k, s, cache) : G.Graph}:
+  match low n:
+    case 0n _: built(size, skip(n, k), n, bit, k, s, cache)
+    case 1n+_ 0n: {==}
+    case 1n++i 1n++d:
+      +book = Targets.table(size)
+      +next = A.double(bit)
+      +j = A.combine(k, bit)
+      G.partition_equal(rows(book, i, d, next, k, s, cache), rows(book, i, d, next, j, s, cache),
+        grid(i, d, next, k, s, cache), grid(i, d, next, j, s, cache),
+        prepared(size, i, d, next, k, s, cache), prepared(size, i, d, next, j, s, cache))
 
-def rights(+p: M.Pairing, +w: Bool, +k: U32) -> U32:
-  match p:
-    case M.Together{a, b}: U32.or(corner_bits(a, w, I.square(k, 13n)), corner_bits(b, w, I.square(k, 19n)))
-    case M.Apart{a, b}: U32.or(corner_bits(a, w, I.square(k, 13n)), corner_bits(b, Bool.not(w), I.square(k, 19n)))
-
-def right_tiles(fuel: Nat, +compact: Bool, +bits: U32, mask: U32, +s: D.Layout, +cache: Lower.Cache, +sort: Bool, +k: U32, w: Work) -> Work:
-  match fuel mask:
-    case 0n _: w
-    case _ 0: tile(compact, s, cache, sort, k, w)
-    case 1n+n +r:
-      right_tiles(n, compact, bits, U32.and(U32.sub(r, 1), bits), s, cache, sort, k, tile(compact, s, cache, sort, U32.or(k, U32.shln(r, 25n)), w))
-
-def maybe_tile(on: Bool, +compact: Bool, +s: D.Layout, +p: M.Pairing, +w: Bool, +flags: Bool, +sort: Bool, +k: U32, cache: Lower.Cache, work: Work) -> Work:
-  match on:
-    case False{}: work
-    case True{}:
-      +bits = Bool.pick(U32, flags, rights(p, w, k), 0)
-      right_tiles(16n, compact, bits, bits, s, cache, sort, k, work)
-
-def build(n: Nat, +compact: Bool, +skip_sorted: Bool, +i: U32, +s: D.Layout, +pair: M.Pairing, +owner: Bool, +flags: Bool, +sort: Bool, +cache: Lower.Cache, work: Work) -> Work:
-  match n:
-    case 0n: work
-    case 1n+j:
-      +x = U32.and(i, 63)
-      +y = U32.shrn(i, 6n)
-      on = U32.is_ne(x, y) && (Bool.not(skip_sorted) || U32.is_lt(x, y))
-      build(j, compact, skip_sorted, U32.inc(i), s, pair, owner, flags, sort, cache, maybe_tile(on, compact, s, pair, owner, flags, sort, U32.shln(i, 13n), cache, work))
-
-def last(+k: U32, code: U32, n: U32, w: Work) -> Work:
-  match n:
-    case 0: label(k, code, w)
-    case _: w
-
-def decrement(+k: U32, next: U32, +index: U32, m: Array<U32>, e: Array<List<&2, U32>>, a: Array<U32>, q: List<&2, U32>, read: Array<U32> & U32) -> Work:
-  (b, n) = read
-  +left = U32.sub(n, 1)
-  last(k, next, left, Work{m, e, Array.set(U32, b, index, left), a, q})
-
-def visit(+k: U32, next: U32, lost: Bool, +index: U32, old: U32, w: Work) -> Work:
-  match lost old:
-    case True{} 0: label(k, next, w)
-    case False{} 0:
-      Work{m, e, c, a, q} = w
-      decrement(k, next, index, m, e, a, q, c[index])
-    case _ _: w
-
-def discover(+k: U32, +next: U32, lost: Bool, +index: U32, m: Array<U32>, e: Array<List<&2, U32>>, c: Array<U32>, q: List<&2, U32>, read: Array<U32> & U32) -> Work:
-  (a, old) = read
-  visit(k, next, lost, index, old, Work{m, e, c, a, q})
-
-def parent(+k: U32, next: U32, lost: Bool, w: Work) -> Work:
-  match w:
-    case Work{m, e, c, a, q}:
-      +i = I.slot(k)
-      discover(k, next, lost, i, m, e, c, q, Array.get(U32, a, i))
-
-def list_parents(xs: List<&2, U32>, +next: U32, +lost: Bool, w: Work) -> Work:
-  match xs:
-    case Nil{}: w
-    case k <> rest: list_parents(rest, next, lost, parent(k, next, lost, w))
-
-def bits(fuel: Nat, mask: U32, +field: U32, +base: U32, +child: U32, +sort: Bool, +next: U32, +lost: Bool, w: Work) -> Work:
-  match fuel mask:
-    case 0n _: w
-    case _ 0: w
-    case 1n+n +m:
-      from = U32.add(base, U32.from_nat(U32.ctz(m)))
-      bits(n, U32.and(m, U32.sub(m, 1)), field, base, child, sort, next, lost, parent(back(child, field, from, sort), next, lost, w))
-
-def origins(+i: U32, k: U32, sort: Bool, next: U32, lost: Bool, e: Array<List<&2, U32>>, c: Array<U32>, a: Array<U32>, q: List<&2, U32>, read: Array<U32> & U32) -> Work:
-  (b, mask) = read
-  base = U32.shln(U32.and(i, 1), 5n)
-  bits(32n, mask, U32.shr(i), base, k, sort, next, lost, Work{b, e, c, a, q})
-
-def masks(n: Nat, +i: U32, +index: U32, +k: U32, +sort: Bool, +next: U32, +lost: Bool, w: Work) -> Work:
-  match n:
-    case 0n: w
-    case 1n+j:
-      Work{m, e, c, a, q} = w
-      masks(j, U32.inc(i), index, k, sort, next, lost, origins(i, k, sort, next, lost, e, c, a, q, m[U32.or(index, i)]))
-
-def specials(i: U32, +next: U32, +lost: Bool, m: Array<U32>, c: Array<U32>, a: Array<U32>, q: List<&2, U32>, read: Array<List<&2, U32>> & List<&2, U32>) -> Work:
-  (e, xs) = read
-  list_parents(xs, next, lost, Work{m, e, c, a, q})
-
-def expand(+i: U32, k: U32, +won: U32, sort: Bool, m: Array<U32>, e: Array<List<&2, U32>>, c: Array<U32>, q: List<&2, U32>, read: Array<U32> & U32) -> Work:
-  (a, code) = read
-  +lost = U32.is_eq(U32.and(code, 1), 0)
-  +next = Bool.pick(U32, lost, won, U32.inc(won))
-  extended = specials(i, next, lost, m, c, a, q, Array.get(List<&2, U32>, e, i))
-  masks(8n, 0, U32.shln(i, 3n), k, sort, next, lost, extended)
-
-def wave(xs: List<&2, U32>, +won: U32, +sort: Bool, w: Work) -> Work:
-  match xs:
-    case Nil{}: w
-    case +k <> rest:
-      Work{m, e, c, a, q} = w
-      +i = I.slot(k)
-      wave(rest, won, sort, expand(i, k, won, sort, m, e, c, q, a[i]))
-
-def solve(fuel: Nat, +won: U32, +sort: Bool, w: Work) -> Array<U32>:
-  match fuel w:
-    case 0n Work{_, _, _, a, _}: a
-    case 1n+_ Work{_, _, _, a, Nil{}}: a
-    case 1n+n Work{m, e, c, a, k <> rest}:
-      solve(n, U32.add(won, 2), sort, wave(k <> rest, won, sort, Work{m, e, c, a, []}))
+def graph(+w: Nat, p: M.Pairing, owner: Bool, cache: Lower.Cache) -> G.Graph:
+  rows(Targets.table(Nat.min(w, 6n)), 13n, w, A.one(), A.zero(), D.Layout{p, owner, w}, cache)
 
 def leaf(on: Bool, k: U32, a: Array<U32>) -> Array<U32> & Q.Ranks:
   match on:
@@ -287,23 +135,55 @@ def leaf(on: Bool, k: U32, a: Array<U32>) -> Array<U32> & Q.Ranks:
     case True{}:
       Ranks.rank(a[k])
 
-def freeze(n: Nat, +bit: U32, +k: U32, +s: D.Layout, +sort: Bool, a: Array<U32>) -> Array<U32> & Q.Ranks:
+def walk(n: Nat, +bit: U32, +k: U32, +s: D.Layout, +sort: Bool, state: Ranks.State) -> Array<U32> & Q.Ranks:
   match n:
-    case 0n: leaf(D.candidates(s, A.small(k)), I.slot(representative(D.frame(s, A.small(k)), sort)), a)
+    case 0n:
+      (a, prev) = state
+      Ranks.joined(prev, leaf(D.candidates(s, A.small(k)), index(representative(D.frame(s, A.small(k)), sort)), a))
     case 1n++d:
+      (a, prev) = state
       +next = U32.shl(bit)
-      Ranks.then_right(freeze(d, next, k, s, sort, a), b => l => Ranks.joined(l, freeze(d, next, U32.or(k, bit), s, sort, b)))
+      l = walk(d, next, k, s, sort, Ranks.start(a))
+      Ranks.joined(prev, walk(d, next, U32.or(k, bit), s, sort, Ranks.left(l)))
 
-def collect(+w: Nat, +p: M.Pairing, +owner: Bool, cache: Lower.Cache) -> Q.Ranks:
-  +s = {D.Layout{p, owner, w} : D.Layout}
+def freeze(n: Nat, bit: U32, k: U32, s: D.Layout, sort: Bool, a: Array<U32>) -> Array<U32> & Q.Ranks:
+  walk(n, bit, k, s, sort, Ranks.start(a))
+
+# Once propagation ends the label array is read-only. Give each of
+# eight subtrees its own copy so their lookups can run independently.
+def blocks(branches: Nat, n: Nat, +bit: U32, +k: U32, +s: D.Layout, +sort: Bool, copies: Array<U32> & Array<U32>) -> Q.Ranks:
+  match branches n:
+    case _ 0n:
+      (a, _) = copies
+      Ranks.finish(freeze(0n, bit, k, s, sort, a))
+    case 0n 1n++d:
+      (a, b) = copies
+      +next = U32.shl(bit)
+      l r = freeze(d, next, k, s, sort, a) freeze(d, next, U32.or(k, bit), s, sort, b)
+      Q.join(Ranks.finish(l), Ranks.finish(r))
+    case 1n++j 1n++d:
+      (a, b) = copies
+      +next = U32.shl(bit)
+      l r = blocks(j, d, next, k, s, sort, Array.clone(U32, a)) blocks(j, d, next, U32.or(k, bit), s, sort, Array.clone(U32, b))
+      Q.join(l, r)
+
+def expand(w: Nat, s: D.Layout, sort: Bool, a: Array<U32>) -> Q.Ranks:
+  Q.prefix(18n, blocks(2n, w, 1, 0, s, sort, Array.clone(U32, a)))
+
+def halves(g: G.Graph, compact: Bool, sort: Bool, p: M.Pairing) -> Mask.Work & Mask.Work:
+  match p:
+    case M.Together{_, _}: Links.halves(~index, ~link, g, compact, sort, 22n, Mask.Kings{}, Mask.Both{})
+    case M.Apart{_, _}: Links.halves(~index, ~link, g, compact, sort, 22n, Mask.Second{}, Mask.First{})
+
+def solve(+w: Nat, +p: M.Pairing, g: G.Graph) -> Array<U32>:
   +sort = I.ordered_pair(p)
-  +compact = Nat.is_eq(w, 25n)
-  skip_sorted = sort && Bool.not(compact && M.has_rook(p))
-  work = build(4096n, compact, skip_sorted, 0, s, p, owner || I.flipped(owner, w), Nat.is_eq(w, 29n), sort, cache, start())
-  Ranks.finish(freeze(w, 1, 0, s, sort, solve(1024n, 3, sort, work)))
+  Mask.paired(~index, 1024n, sort, halves(g, Nat.is_eq(w, 25n), sort, p))
 
-# Matching the width keeps the tiled queue unevaluated during symbolic proofs.
-def proposal(w: Nat, p: M.Pairing, owner: Bool, cache: Lower.Cache) -> Q.Ranks:
+# Matching the width keeps the queue unevaluated during symbolic proofs.
+def labels(w: Nat, p: M.Pairing, g: G.Graph) -> Array<U32>:
   match w:
-    case 0n: Q.Rank{P.Drawn{}}
-    case 1n+n: collect(1n+n, p, owner, cache)
+    case 0n: Array.new(U32, 0n, 0)
+    case 1n+n: solve(1n+n, p, g)
+
+def proposal(+w: Nat, +p: M.Pairing, owner: Bool, g: G.Graph) -> Q.Ranks:
+  expand(w, D.Layout{p, owner, w}, I.ordered_pair(p), labels(w, p, g))

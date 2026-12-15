@@ -49,20 +49,19 @@ def decide(smaller: Bool, below: Bool, +p: C.Position, children: Unit -> L.WDL) 
     case False{} True{}: V.select(Bool.not(L.no_moves(V.moves(p))), p, children)
 
 type Work is Data:
-  Visit{skip: Nat, p: C.Position}
+  Visit{p: C.Position}
   Fold{}
 
 def run(+f: Nat, +xs: E.Rows, +acc: L.WDL, job: Work) -> L.WDL:
   match f xs job:
-    case 0n _ Visit{_, +p}: V.terminal(p)
+    case 0n _ Visit{+p}: V.terminal(p)
     case 0n _ Fold{}: acc
-    case 1n++n _ Visit{1n+s, p}: run(n, [], L.Loss{}, Visit{s, p})
-    case 1n++n _ Visit{0n, +p}:
+    case 1n++n _ Visit{+p}:
       decide(legacy(W.pieces(p)), Nat.is_lt(C.clock(p), 100n), p, u => run(n, V.moves(p), L.Loss{}, Fold{}))
     case 1n+n Nil{} Fold{}: acc
     case 1n++n +r <> +rest Fold{}:
       +q = L.child(r)
-      score = run(n, [], L.Loss{}, Visit{Nat.sub(n, budget(q)), q})
+      score = run(n, [], L.Loss{}, Visit{q})
       run(1n+n, rest, L.better(acc, L.flip(score)), Fold{})
 
 def value(+p: C.Position) -> L.WDL:
@@ -112,33 +111,72 @@ def child_plies(+h: Nat, +r: Nat, +q: C.Position, +zero: Bool, +under: {Nat.is_l
     W.Le(1n+plies(R.rank(q), C.next_clock(h, zero)), Nat.add(_, blocks(r)))
   child_clock(zero, h, r, R.rank(q), paid)
 
-def refill(+f: Nat, +need: Nat, room: W.Le(need, f)) -> {Nat.add(Nat.sub(f, need), need) == f : Nat}:
-  match f need:
-    case 0n 0n: {==}
-    case 0n 1n+j: Empty.absurd({Nat.add(Nat.sub(0n, 1n+j), 1n+j) == 0n : Nat}, room)
-    case 1n++n 0n: W.zero_right(1n+n)
-    case 1n++n 1n++j:
-      Equal.trans(Nat, Nat.add(Nat.sub(n, j), 1n+j), 1n+Nat.add(Nat.sub(n, j), j), 1n+n, W.succ_right(Nat.sub(n, j), j),
-        Equal.cong(Nat, Nat, x => 1n+x, Nat.add(Nat.sub(n, j), j), n, refill(n, j, room)))
-
-def skip(+extra: Nat, +need: Nat, +p: C.Position) ->
-    {run(Nat.add(extra, need), [], L.Loss{}, Visit{extra, p}) == run(need, [], L.Loss{}, Visit{0n, p}) : L.WDL}:
-  match extra:
-    case 0n: {==}
-    case 1n++i: skip(i, need, p)
-
-def enough(+f: Nat, +p: C.Position, room: W.Le(budget(p), f)) -> {run(f, [], L.Loss{}, Visit{Nat.sub(f, budget(p)), p}) == value(p) : L.WDL}:
-  +need = budget(p)
-  +extra = Nat.sub(f, need)
-  %refill(f, need, room) : {run(_, [], L.Loss{}, Visit{extra, p}) == value(p) : L.WDL}
-  skip(extra, need, p)
-
 def budget_step(+h: Nat, +r: Nat, +row: C.MoveResult, step: P.Step(h, r, row), under: {Nat.is_lt(h, 100n) == True{} : Bool}) ->
     W.Le(budget(L.child(row)), twice(plies(r, h))):
   match row:
     case C.Played{_, +q, +zero}:
       (paid, clock) = step
       twice_le(1n+plies(R.rank(q), C.clock(q)), plies(r, h), child_plies(h, r, q, zero, under, paid, clock))
+
+# Once both depths cover the remaining moves, more fuel changes no
+# result. This also lets a reflected position use a different pawn budget.
+def cutoff_same(+old: Bool, +p: C.Position, +a: L.WDL, +b: L.WDL) ->
+    {decide(old, False{}, p, u => a) == decide(old, False{}, p, u => b) : L.WDL}:
+  match old:
+    case True{}: {==}
+    case False{}: {==}
+
+def compare(+p: C.Position, +under: Bool, +a: L.WDL, +b: L.WDL,
+            same: {under == True{} : Bool} -> {a == b : L.WDL}) ->
+    {decide(legacy(W.pieces(p)), under, p, u => a) == decide(legacy(W.pieces(p)), under, p, u => b) : L.WDL}:
+  match under:
+    case True{}: Equal.cong(L.WDL, L.WDL, v => decide(legacy(W.pieces(p)), True{}, p, u => v), a, b, same({==}))
+    case False{}: cutoff_same(legacy(W.pieces(p)), p, a, b)
+
+def compare_rows(+f: Nat, +xs: E.Rows, +g: Nat, +h: Nat, +r: Nat, +acc: L.WDL, +all: P.All(h, r, xs),
+                 +under: {Nat.is_lt(h, 100n) == True{} : Bool}, +left: W.Le(twice(plies(r, h)), f), +right: W.Le(twice(plies(r, h)), g)) ->
+    {run(1n+f, xs, acc, Fold{}) == run(1n+g, xs, acc, Fold{}) : L.WDL}:
+  match f xs g:
+    case _ Nil{} _: {==}
+    case 0n +row <> _ _:
+      (step, _) = all
+      Empty.absurd({run(1n, xs, acc, Fold{}) == run(1n+g, xs, acc, Fold{}) : L.WDL},
+        W.trans(budget(L.child(row)), twice(plies(r, h)), 0n, budget_step(h, r, row, step, under), left))
+    case 1n +row <> _ _:
+      (step, _) = all
+      Empty.absurd({run(2n, xs, acc, Fold{}) == run(1n+g, xs, acc, Fold{}) : L.WDL},
+        W.trans(budget(L.child(row)), twice(plies(r, h)), 1n, budget_step(h, r, row, step, under), left))
+    case 2n+_ +row <> _ 0n:
+      (step, _) = all
+      Empty.absurd({run(1n+f, xs, acc, Fold{}) == run(1n, xs, acc, Fold{}) : L.WDL},
+        W.trans(budget(L.child(row)), twice(plies(r, h)), 0n, budget_step(h, r, row, step, under), right))
+    case 2n+_ +row <> _ 1n:
+      (step, _) = all
+      Empty.absurd({run(1n+f, xs, acc, Fold{}) == run(2n, xs, acc, Fold{}) : L.WDL},
+        W.trans(budget(L.child(row)), twice(plies(r, h)), 1n, budget_step(h, r, row, step, under), right))
+    case 2n++i +row <> +rest 2n++j:
+      (+step, tail) = all
+      +q = L.child(row)
+      +paid = budget_step(h, r, row, step, under)
+      a = W.trans(budget(q), twice(plies(r, h)), f, paid, left)
+      b = W.trans(budget(q), twice(plies(r, h)), g, paid, right)
+      +v = run(f, [], L.Loss{}, Visit{q})
+      +next = L.better(acc, L.flip(v))
+      %compare(q, Nat.is_lt(C.clock(q), 100n), run(1n+i, V.moves(q), L.Loss{}, Fold{}), run(1n+j, V.moves(q), L.Loss{}, Fold{}),
+        below => compare_rows(i, V.moves(q), j, C.clock(q), R.rank(q), L.Loss{}, P.legal(q), below, a, b)) :
+        {run(1n+f, rest, next, Fold{}) == run(1n+g, rest, L.better(acc, L.flip(_)), Fold{}) : L.WDL}
+      compare_rows(f, rest, g, h, r, next, tail, under, left, right)
+
+def enough(+f: Nat, +p: C.Position, room: W.Le(budget(p), f)) -> {run(f, [], L.Loss{}, Visit{p}) == value(p) : L.WDL}:
+  match f:
+    case 0n: Empty.absurd({run(f, [], L.Loss{}, Visit{p}) == value(p) : L.WDL}, room)
+    case 1n: Empty.absurd({run(f, [], L.Loss{}, Visit{p}) == value(p) : L.WDL}, room)
+    case 2n++n:
+      +h = C.clock(p)
+      +r = R.rank(p)
+      +j = twice(plies(r, h))
+      compare(p, Nat.is_lt(h, 100n), run(1n+n, V.moves(p), L.Loss{}, Fold{}), run(1n+j, V.moves(p), L.Loss{}, Fold{}),
+        below => compare_rows(n, V.moves(p), j, h, r, L.Loss{}, P.legal(p), below, room, W.refl(j)))
 
 def folded(+h: Nat, +r: Nat, +xs: E.Rows, +acc: L.WDL, all: P.All(h, r, xs), +under: {Nat.is_lt(h, 100n) == True{} : Bool}) ->
     {run(1n+twice(plies(r, h)), xs, acc, Fold{}) ==
@@ -149,7 +187,7 @@ def folded(+h: Nat, +r: Nat, +xs: E.Rows, +acc: L.WDL, all: P.All(h, r, xs), +un
       (step, tail) = all
       +f = twice(plies(r, h))
       +q = L.child(row)
-      %Equal.sym(L.WDL, run(f, [], L.Loss{}, Visit{Nat.sub(f, budget(q)), q}), value(q), enough(f, q, budget_step(h, r, row, step, under))) :
+      %Equal.sym(L.WDL, run(f, [], L.Loss{}, Visit{q}), value(q), enough(f, q, budget_step(h, r, row, step, under))) :
         {run(1n+f, rest, L.better(acc, L.flip(_)), Fold{}) ==
          List.foldl(~&2, ~C.MoveResult, ~L.WDL, ~v => m => L.better(v, L.flip(value(L.child(m)))), rest, L.better(acc, L.flip(value(q)))) : L.WDL}
       folded(h, r, rest, L.better(acc, L.flip(value(q))), tail, under)

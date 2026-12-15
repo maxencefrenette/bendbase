@@ -197,35 +197,39 @@ def inserted(+n: Nat, +k: Addr.Key, +e: Entry, +b: Book, valid: ValidEntry(e), +
       linked(high, insert(d, Addr.half(k), e, branch(high, b)), branch(Bool.not(high), b),
         inserted(d, Addr.half(k), e, branch(high, b), valid, branch_good(high, b, good)), branch_good(Bool.not(high), b, good))
 
-def find_side(high: Bool, left: Unit -> Maybe<&2, Entry>, right: Unit -> Maybe<&2, Entry>) -> Maybe<&2, Entry>:
-  match high:
-    case False{}: left(Unit{})
-    case True{}: right(Unit{})
+def seek(b: Book, +k: Addr.Key, high: Bool) -> Maybe<&2, Entry>:
+  match b high:
+    case Empty{} _: None{}
+    case Leaf{e} _: Some{e}
+    case Branch{l, _} False{}:
+      +next = Addr.half(k)
+      seek(l, next, Addr.odd(next))
+    case Branch{_, r} True{}:
+      +next = Addr.half(k)
+      seek(r, next, Addr.odd(next))
 
-def find(b: Book, +k: Addr.Key) -> Maybe<&2, Entry>:
-  match b:
-    case Empty{}: None{}
-    case Leaf{e}: Some{e}
-    case Branch{l, r}: find_side(Addr.odd(k), x => find(l, Addr.half(k)), x => find(r, Addr.half(k)))
+def find(b: Book, +k: Addr.Key) -> Maybe<&2, Entry>: seek(b, k, Addr.odd(k))
 
 def Found(m: Maybe<&2, Entry>) -> Data:
   match m:
     case Some{e}: ValidEntry(e)
     case None{}: Unit
 
-def found_side(+high: Bool, left: Unit -> Maybe<&2, Entry>, right: Unit -> Maybe<&2, Entry>,
-               a: Found(left(Unit{})), b: Found(right(Unit{}))) -> Found(find_side(high, left, right)):
-  match high:
-    case False{}: a
-    case True{}: b
+def sought(+b: Book, +k: Addr.Key, +high: Bool, good: Good(b)) -> Found(seek(b, k, high)):
+  match b high:
+    case Empty{} _: Unit{}
+    case Leaf{e} _: good
+    case Branch{+l, _} False{}:
+      (left, _) = good
+      +next = Addr.half(k)
+      sought(l, next, Addr.odd(next), left)
+    case Branch{_, +r} True{}:
+      (_, right) = good
+      +next = Addr.half(k)
+      sought(r, next, Addr.odd(next), right)
 
 def found(+b: Book, +k: Addr.Key, good: Good(b)) -> Found(find(b, k)):
-  match b:
-    case Empty{}: Unit{}
-    case Leaf{e}: good
-    case Branch{+l, +r}:
-      (a, c) = good
-      found_side(Addr.odd(k), x => find(l, Addr.half(k)), x => find(r, Addr.half(k)), found(l, Addr.half(k), a), found(r, Addr.half(k), c))
+  sought(b, k, Addr.odd(k), good)
 
 def slice_key(s: I.Layout, ep: U32) -> Addr.Key:
   Grouped.plane_key(Grouped.Fixed{I.id(s)}, ep)
@@ -238,7 +242,7 @@ def pair_key(a: A.Pairing) -> Addr.Key:
 def single_key(x: A.Piece) -> Addr.Key:
   Addr.small(U32.or(8388608, A.piece_id(x)))
 
-def men_key(m: I.Men, ep: U32) -> Addr.Key:
+def ordinary_key(m: I.Men, ep: U32) -> Addr.Key:
   match m:
     case I.One{w, s, C.Pawn{}}: slice_key(I.Solo{w, s}, ep)
     case I.One{_, _, k}: single_key(A.officer(k))
@@ -246,8 +250,12 @@ def men_key(m: I.Men, ep: U32) -> Addr.Key:
     case I.Two{w, s, C.Pawn{}, v, _, k}: slice_key(I.WithPiece{w, s, v, A.officer(k)}, ep)
     case I.Two{w, _, k, v, d, C.Pawn{}}: slice_key(I.WithPiece{v, d, w, A.officer(k)}, ep)
     case I.Two{w, _, k, v, _, j}: pair_key(A.pairing(Bool.not(Bool.xor(w, v)), A.officer(k), A.officer(j)))
+    case _: Addr.small(16777215)
+
+def men_key(m: I.Men, ep: U32) -> Addr.Key:
+  match m:
     case I.Grouped{xs}: Grouped.plane_key(Grouped.slice_id(xs), ep)
-    case I.Empty{}: Addr.small(16777215)
+    case _: ordinary_key(m, ep)
 
 def key(p: C.Position) -> Addr.Key:
   match p:
@@ -272,22 +280,48 @@ def correct(+current: Book, +lower: Book, +k: Addr.Key, +p: C.Position, +zero: {
   entry_correct(find(current, k), p, u => from_entry(find(lower, k), p, v => V.value(p)), zero, found(current, k, a),
     entry_correct(find(lower, k), p, v => V.value(p), zero, found(lower, k, b), {==}))
 
+# A plane repeatedly probes the same few successor tables. Keep those
+# entries next to the ordinary directory during the solve. Every read
+# still checks the decoded position, including rights and en passant.
 type Stock is Data:
   Stock{lower: Book, current: Book}
+  Cached{tag: U32, entry: Entry, rest: Stock}
 
 def Sound(c: Stock) -> Data:
   match c:
     case Stock{l, a}: Sigma<&2, &2, Good(l), _ => Good(a)>
+    case Cached{_, e, tail}: Sigma<&2, &2, ValidEntry(e), _ => Sound(tail)>
 
-def reset(c: Stock, p: C.Position) -> L.WDL:
-  match c:
-    case Stock{l, a}:
-      +q = G.clocked(p, 0n)
-      lookup(a, l, key(q), q)
+def matches(c: Stock, k: Addr.Key) -> Bool:
+  match c k:
+    case Cached{tag, _, _} Addr.Words{v, 0, 0}: U32.is_eq(tag, v)
+    case _ _: False{}
+
+def search(c: Stock, +k: Addr.Key, on: Bool, p: C.Position) -> L.WDL:
+  match c on:
+    case Stock{l, a} _: lookup(a, l, k, p)
+    case Cached{_, e, _} True{}: read(e, p)
+    case Cached{_, _, +tail} False{}: search(tail, k, matches(tail, k), p)
+
+def search_correct(+c: Stock, +k: Addr.Key, +on: Bool, +p: C.Position,
+    zero: {C.clock(p) == 0n : Nat}, good: Sound(c)) -> {search(c, k, on, p) == V.value(p) : L.WDL}:
+  match c on:
+    case Stock{+l, +a} _:
+      (lg, ag) = good
+      correct(a, l, k, p, zero, ag, lg)
+    case Cached{_, +e, _} True{}:
+      (entry, _) = good
+      read_correct(e, p, zero, entry)
+    case Cached{_, _, +tail} False{}:
+      (_, rest) = good
+      search_correct(tail, k, matches(tail, k), p, zero, rest)
+
+def reset(+c: Stock, p: C.Position) -> L.WDL:
+  +q = G.clocked(p, 0n)
+  +k = key(q)
+  search(c, k, matches(c, k), q)
 
 def reset_correct(+c: Stock, +p: C.Position, good: Sound(c)) -> {reset(c, p) == V.value(G.clocked(p, 0n)) : L.WDL}:
-  match c:
-    case Stock{+l, +a}:
-      (lg, ag) = good
-      +q = G.clocked(p, 0n)
-      correct(a, l, key(q), q, G.time(p, 0n), ag, lg)
+  +q = G.clocked(p, 0n)
+  +k = key(q)
+  search_correct(c, k, matches(c, k), q, G.time(p, 0n), good)

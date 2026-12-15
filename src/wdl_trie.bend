@@ -7,6 +7,7 @@ type Table is Data:
   Uniform{v: L.WDL}
   Fork{lo: Table, hi: Table}
   Packed{levels_below: Nat, codes: U32}
+  Quad{ll: Table, lr: Table, rl: Table, rr: Table}
 
 def equal(+a: L.WDL, +b: L.WDL) -> Maybe<&2, {a == b : L.WDL}>:
   match a b:
@@ -24,6 +25,13 @@ def join(a: Table, b: Table) -> Table:
   match a b:
     case Uniform{+v} Uniform{+w}: merge(v, w, equal(v, w))
     case _ _: Fork{a, b}
+
+# Final tables group two levels wherever both children are forks.
+# This removes one dependent memory read for every two address bits.
+def group(a: Table, b: Table) -> Table:
+  match a b:
+    case Fork{l, r} Fork{x, y}: Quad{l, r, x, y}
+    case _ _: join(a, b)
 
 # A packed leaf holds up to sixteen two-bit scores in depth-first order.
 def score_of(code: U32) -> L.WDL:
@@ -57,42 +65,37 @@ def child(high: Bool, t: Table) -> Table:
     case +h Packed{+j, c}: packed(j, section(h, j, c))
     case False{} Fork{l, _}: l
     case True{} Fork{_, r}: r
+    case False{} Quad{a, b, _, _}: Fork{a, b}
+    case True{} Quad{_, _, c, d}: Fork{c, d}
 
-def choose(high: Bool, a: Unit -> L.WDL, b: Unit -> L.WDL) -> L.WDL:
-  match high:
-    case False{}: a(Unit{})
-    case True{}: b(Unit{})
+# Carry two decisions into the match. An ordinary fork still consumes
+# one bit. A quad can go straight to a grandchild.
+def dive(t: Table, +k: Addr.Key, high: Bool, +far: Bool) -> L.WDL:
+  match t high far:
+    case Uniform{v} _ _: v
+    case Packed{j, c} _ _: packed_read(1n+j, c, k)
+    case Fork{l, _} False{} _: dive(l, Addr.half(k), far, Addr.odd(Addr.half(Addr.half(k))))
+    case Fork{_, r} True{} _: dive(r, Addr.half(k), far, Addr.odd(Addr.half(Addr.half(k))))
+    case Quad{t, _, _, _} False{} False{}:
+      +next = Addr.half(Addr.half(k))
+      dive(t, next, Addr.odd(next), Addr.odd(Addr.half(next)))
+    case Quad{_, t, _, _} False{} True{}:
+      +next = Addr.half(Addr.half(k))
+      dive(t, next, Addr.odd(next), Addr.odd(Addr.half(next)))
+    case Quad{_, _, t, _} True{} False{}:
+      +next = Addr.half(Addr.half(k))
+      dive(t, next, Addr.odd(next), Addr.odd(Addr.half(next)))
+    case Quad{_, _, _, t} True{} True{}:
+      +next = Addr.half(Addr.half(k))
+      dive(t, next, Addr.odd(next), Addr.odd(Addr.half(next)))
 
-# Traverse the address least-significant bit first.
-def read(t: Table, +k: Addr.Key) -> L.WDL:
-  match t:
-    case Uniform{v}: v
-    case Packed{j, c}: packed_read(1n+j, c, k)
-    case Fork{l, r}: choose(Addr.odd(k), u => read(l, Addr.half(k)), u => read(r, Addr.half(k)))
+def seek(t: Table, +k: Addr.Key, high: Bool) -> L.WDL: dive(t, k, high, Addr.odd(Addr.half(k)))
 
-# Four-man indices fit in one machine word. Walk them without allocating
-# a three-word address at each branch.
-def read_small(t: Table, +k: U32) -> L.WDL:
-  match t:
-    case Uniform{v}: v
-    case Packed{j, c}: packed_read(1n+j, c, Addr.small(k))
-    case Fork{l, r}: choose(Addr.odd(Addr.small(k)), u => read_small(l, U32.shr(k)), u => read_small(r, U32.shr(k)))
+def read(t: Table, +k: Addr.Key) -> L.WDL: seek(t, k, Addr.odd(k))
 
-def select_exact(+high: Bool, l: Unit -> L.WDL, r: Unit -> L.WDL, a: Unit -> L.WDL, b: Unit -> L.WDL,
-    lhs: {l(Unit{}) == a(Unit{}) : L.WDL}, rhs: {r(Unit{}) == b(Unit{}) : L.WDL}) ->
-    {choose(high, l, r) == choose(high, a, b) : L.WDL}:
-  match high:
-    case False{}: lhs
-    case True{}: rhs
+def read_small(t: Table, k: U32) -> L.WDL: read(t, Addr.small(k))
 
-def small_exact(+t: Table, +k: U32) -> {read_small(t, k) == read(t, Addr.small(k)) : L.WDL}:
-  match t:
-    case Uniform{_}: {==}
-    case Packed{_, _}: {==}
-    case Fork{+l, +r}:
-      +next = U32.shr(k)
-      select_exact(Addr.odd(Addr.small(k)), u => read_small(l, next), u => read_small(r, next),
-        u => read(l, Addr.small(next)), u => read(r, Addr.small(next)), small_exact(l, next), small_exact(r, next))
+def small_exact(+t: Table, +k: U32) -> {read_small(t, k) == read(t, Addr.small(k)) : L.WDL}: {==}
 
 def merged(+v: L.WDL, +w: L.WDL, +eq: Maybe<&2, {v == w : L.WDL}>) ->
     {child(False{}, merge(v, w, eq)) == Uniform{v} : Table} & {child(True{}, merge(v, w, eq)) == Uniform{w} : Table}:
@@ -107,6 +110,18 @@ def joined(+a: Table, +b: Table) -> {child(False{}, join(a, b)) == a : Table} & 
     case Fork{l, r} _: ({==}, {==})
     case Uniform{_} Packed{_, _}: ({==}, {==})
     case Packed{_, _} _: ({==}, {==})
+    case Uniform{_} Quad{_, _, _, _}: ({==}, {==})
+    case Quad{_, _, _, _} _: ({==}, {==})
+
+def grouped(+a: Table, +b: Table) -> {child(False{}, group(a, b)) == a : Table} & {child(True{}, group(a, b)) == b : Table}:
+  match a b:
+    case Fork{_, _} Fork{_, _}: ({==}, {==})
+    case Fork{_, _} Uniform{_}: joined(a, b)
+    case Fork{_, _} Packed{_, _}: joined(a, b)
+    case Fork{_, _} Quad{_, _, _, _}: joined(a, b)
+    case Uniform{_} _: joined(a, b)
+    case Packed{_, _} _: joined(a, b)
+    case Quad{_, _, _, _} _: joined(a, b)
 
 def next_prefix(high: Bool, bit: Addr.Key, prefix: Addr.Key) -> Addr.Key:
   match high:
@@ -124,26 +139,39 @@ def Good(-score: @+key: Addr.Key -> L.WDL, n: Nat, +bit: Addr.Key, +prefix: Addr
     case 1n++d: Sigma<&2, &2, Good(score, d, Addr.double(bit), prefix, child(False{}, t)),
                   _ => Good(score, d, Addr.double(bit), Addr.combine(prefix, bit), child(True{}, t))>
 
-def children_with(-score: @+key: Addr.Key -> L.WDL, +d: Nat, +bit: Addr.Key, +prefix: Addr.Key, +l: Table, +r: Table,
-    pair: {child(False{}, join(l, r)) == l : Table} & {child(True{}, join(l, r)) == r : Table},
+def children_with(-score: @+key: Addr.Key -> L.WDL, +d: Nat, +bit: Addr.Key, +prefix: Addr.Key, +l: Table, +r: Table, +parent: Table,
+    pair: {child(False{}, parent) == l : Table} & {child(True{}, parent) == r : Table},
     lhs: Good(score, d, Addr.double(bit), prefix, l), rhs: Good(score, d, Addr.double(bit), Addr.combine(prefix, bit), r)) ->
-    Good(score, 1n+d, bit, prefix, join(l, r)):
+    Good(score, 1n+d, bit, prefix, parent):
   (a, b) = pair
-  %Equal.sym(Table, child(False{}, join(l, r)), l, a) :
-    Sigma<&2, &2, Good(score, d, Addr.double(bit), prefix, _), u => Good(score, d, Addr.double(bit), Addr.combine(prefix, bit), child(True{}, join(l, r)))>
-  %Equal.sym(Table, child(True{}, join(l, r)), r, b) :
+  %Equal.sym(Table, child(False{}, parent), l, a) :
+    Sigma<&2, &2, Good(score, d, Addr.double(bit), prefix, _), u => Good(score, d, Addr.double(bit), Addr.combine(prefix, bit), child(True{}, parent))>
+  %Equal.sym(Table, child(True{}, parent), r, b) :
     Sigma<&2, &2, Good(score, d, Addr.double(bit), prefix, l), u => Good(score, d, Addr.double(bit), Addr.combine(prefix, bit), _)>
   (lhs, rhs)
 
 def children(-score: @+key: Addr.Key -> L.WDL, +d: Nat, +bit: Addr.Key, +prefix: Addr.Key, +l: Table, +r: Table,
     lhs: Good(score, d, Addr.double(bit), prefix, l), rhs: Good(score, d, Addr.double(bit), Addr.combine(prefix, bit), r)) ->
     Good(score, 1n+d, bit, prefix, join(l, r)):
-  children_with(score, d, bit, prefix, l, r, joined(l, r), lhs, rhs)
+  children_with(score, d, bit, prefix, l, r, join(l, r), joined(l, r), lhs, rhs)
+
+def groups(-score: @+key: Addr.Key -> L.WDL, +d: Nat, +bit: Addr.Key, +prefix: Addr.Key, +l: Table, +r: Table,
+    lhs: Good(score, d, Addr.double(bit), prefix, l), rhs: Good(score, d, Addr.double(bit), Addr.combine(prefix, bit), r)) ->
+    Good(score, 1n+d, bit, prefix, group(l, r)):
+  children_with(score, d, bit, prefix, l, r, group(l, r), grouped(l, r), lhs, rhs)
 
 def packed_exact(+n: Nat, +code: U32, +k: Addr.Key) -> {packed_read(n, code, k) == read(packed(n, code), k) : L.WDL}:
   match n:
     case 0n: {==}
     case 1n+_: {==}
+
+def quad_step(+k: Addr.Key, +a: Table, +b: Table, +c: Table, +d: Table, +high: Bool, +far: Bool) ->
+    {dive(Quad{a, b, c, d}, k, high, far) == seek(child(high, Quad{a, b, c, d}), Addr.half(k), far) : L.WDL}:
+  match high far:
+    case False{} False{}: {==}
+    case False{} True{}: {==}
+    case True{} False{}: {==}
+    case True{} True{}: {==}
 
 def branch_read(+k: Addr.Key, +t: Table, +high: Bool, is_high: {Addr.odd(k) == high : Bool}) ->
     {read(t, k) == read(child(high, t), Addr.half(k)) : L.WDL}:
@@ -158,12 +186,16 @@ def branch_read(+k: Addr.Key, +t: Table, +high: Bool, is_high: {Addr.odd(k) == h
     case Uniform{v} False{}: {==}
     case Fork{+l, +r} False{}:
       %Equal.sym(Bool, Addr.odd(k), False{}, is_high) :
-        {choose(_, u => read(l, Addr.half(k)), u => read(r, Addr.half(k))) == read(l, Addr.half(k)) : L.WDL}
+        {seek(Fork{l, r}, k, _) == read(l, Addr.half(k)) : L.WDL}
       {==}
     case Fork{+l, +r} True{}:
       %Equal.sym(Bool, Addr.odd(k), True{}, is_high) :
-        {choose(_, u => read(l, Addr.half(k)), u => read(r, Addr.half(k))) == read(r, Addr.half(k)) : L.WDL}
+        {seek(Fork{l, r}, k, _) == read(r, Addr.half(k)) : L.WDL}
       {==}
+    case Quad{+a, +b, +c, +d} +h:
+      %Equal.sym(Bool, Addr.odd(k), h, is_high) :
+        {seek(t, k, _) == read(child(h, t), Addr.half(k)) : L.WDL}
+      quad_step(k, a, b, c, d, h, Addr.odd(Addr.half(k)))
 
 def select_good(-score: @+key: Addr.Key -> L.WDL, +d: Nat, +bit: Addr.Key, +prefix: Addr.Key, +t: Table, +high: Bool,
                 good: Good(score, 1n+d, bit, prefix, t)) -> Good(score, d, Addr.double(bit), next_prefix(high, bit, prefix), child(high, t)):

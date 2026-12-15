@@ -40,7 +40,7 @@ def terminal_exact(+check: Bool, +p: C.Position, eq: {L.in_check(p) == check : B
       safe_terminal(Nat.is_lt(C.clock(p), 100n), L.no_moves(V.moves(p)))
     case True{}:
       %Equal.sym(Bool, L.in_check(p), True{}, eq) : {terminal(True{}, p) == V.terminal_value(Nat.is_lt(C.clock(p), 100n), _ && L.no_moves(V.moves(p))) : L.WDL}
-      Equal.cong(E.Rows, L.WDL, xs => V.terminal_value(Nat.is_lt(C.clock(p), 100n), L.no_moves(xs)), Fast.all_moves(p), V.moves(p), Fast.all_exact(p))
+      {==}
 
 def capture(+q: C.Position, live: Bool) -> Edge:
   match live:

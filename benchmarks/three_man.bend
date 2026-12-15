@@ -36,6 +36,9 @@ def pawn(t: W.Table, +slots: U32) -> Counts:
   match t:
     case W.Packed{j, c}: packed(1n+j, c, slots)
     case W.Uniform{v}: values(v, slots)
+    case W.Quad{a, b, c, d}:
+      +quarter = U32.shr(U32.shr(slots))
+      add(add(pawn(a, quarter), pawn(b, quarter)), add(pawn(c, quarter), pawn(d, quarter)))
     case W.Fork{a, b}:
       +half = U32.shr(slots)
       add(pawn(a, half), pawn(b, half))
@@ -64,5 +67,10 @@ def report(b: Build) -> String:
       U32.show(tables) ++ " officer tables, " ++ U32.show(planes) ++ " pawn planes, " ++ U32.show(ep) ++ " en-passant planes\n" ++
         U32.show((wins + draws + losses : U32)) ++ " WDL slots (" ++ U32.show(wins) ++ " wins, " ++ U32.show(draws) ++ " draws, " ++ U32.show(losses) ++ " losses)"
 
+def finish(+b: Build) -> IO(Unit):
+  match b:
+    case Build{4, 96, 16, _}: IO.print(report(b))
+    case _: IO.bind(Unit, Unit, IO.print_err("Incomplete three-man benchmark. " ++ report(b)), u => IO.exit(1))
+
 def main() -> IO(Unit):
-  IO.print(report(census(Tables.generate())))
+  finish(census(Tables.generate()))

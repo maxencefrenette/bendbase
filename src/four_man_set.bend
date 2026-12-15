@@ -1,4 +1,5 @@
 import Base
+import ./officer_atlas.bend as Atlas
 import ../laws/laws.bend as L
 import ../laws/move_rules.bend as C
 import ../laws/material.bend as Material
@@ -25,19 +26,20 @@ def groups_good(+xs: List<&2, Plan.Group>, +b: B.Book, good: B.Good(b)) -> B.Goo
 
 # Promotions need the officer pairs. Two-pawn endings also need every
 # officer-and-pawn ending. Captures use the same three-man book throughout.
-def build(+lower: B.Book, officers: List<&2, A.Pairing>, pawns: List<&2, Plan.Group>) -> B.Book:
-  groups(pawns, Pawn.pairs(officers, 25n, lower, lower))
+def build(+w: Nat, +lower: B.Book, officers: List<&2, A.Pairing>, pawns: List<&2, Plan.Group>) -> B.Book:
+  groups(pawns, Pawn.batch(Atlas.prepare(w), officers, w, lower, lower))
 
-def built(+lower: B.Book, +officers: List<&2, A.Pairing>, +pawns: List<&2, Plan.Group>, +base: B.Good(lower)) ->
-    B.Good(build(lower, officers, pawns)):
-  groups_good(pawns, Pawn.pairs(officers, 25n, lower, lower), Pawn.pairs_good(officers, 25n, lower, lower, base, base))
+def built(+w: Nat, +lower: B.Book, +officers: List<&2, A.Pairing>, +pawns: List<&2, Plan.Group>, +base: B.Good(lower)) ->
+    B.Good(build(w, lower, officers, pawns)):
+  groups_good(pawns, Pawn.batch(Atlas.prepare(w), officers, w, lower, lower),
+    Pawn.batch_good(Atlas.prepare(w), officers, w, lower, lower, base, base, Atlas.prepared(w)))
 
 def officers(+xs: List<&2, A.Piece>) -> List<&2, A.Pairing>:
   List.append(&2, A.Pairing, Plan.all_pairs(xs, True{}), Plan.all_pairs(xs, False{}))
 
 def generate() -> B.Book:
   +xs = Plan.officers()
-  build(Three.generate(), officers(xs), pawn_groups(xs))
+  build(25n, Three.generate(), officers(xs), pawn_groups(xs))
 
 def officer(castle: Bool, entry: Maybe<&2, B.Entry>) -> Maybe<&2, L.Table>:
   match entry:

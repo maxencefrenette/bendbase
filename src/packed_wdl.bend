@@ -29,6 +29,8 @@ def leaf_exact(+a: T.Table, +b: T.Table, ok: {same_leaf(a, b) == True{} : Bool})
     case T.Uniform{_} T.Packed{_, _}: Empty.absurd({a == b : T.Table}, Move.absurd_bool(ok))
     case T.Fork{_, _} _: Empty.absurd({a == b : T.Table}, Move.absurd_bool(ok))
     case T.Packed{_, _} _: Empty.absurd({a == b : T.Table}, Move.absurd_bool(ok))
+    case T.Uniform{_} T.Quad{_, _, _, _}: Empty.absurd({a == b : T.Table}, Move.absurd_bool(ok))
+    case T.Quad{_, _, _, _} _: Empty.absurd({a == b : T.Table}, Move.absurd_bool(ok))
 
 def agree(n: Nat, +a: T.Table, +b: T.Table) -> Bool:
   match n:
@@ -76,18 +78,22 @@ def compact(t: T.Table, n: Nat) -> T.Table:
   match t n:
     case T.Uniform{_} _: t
     case T.Packed{_, _} _: t
+    case T.Quad{_, _, _, _} _: t
     case T.Fork{_, _} 0n: t
     case T.Fork{_, _} 1n: t
     case T.Fork{_, _} 2n: t
     case T.Fork{_, _} 3n: t
     case T.Fork{_, _} 4n: block(t)
-    case T.Fork{l, r} 5n++j: T.join(compact(l, 4n+j), compact(r, 4n+j))
+    case T.Fork{l, r} 5n++j:
+      a b = compact(l, 4n+j) compact(r, 4n+j)
+      T.join(a, b)
 
 def valid(-score: @+k:A.Key -> L.WDL, +t: T.Table, +n: Nat, +bit: A.Key, +prefix: A.Key, good: T.Good(score, n, bit, prefix, t)) ->
     T.Good(score, n, bit, prefix, compact(t, n)):
   match t n:
     case T.Uniform{_} _: good
     case T.Packed{_, _} _: good
+    case T.Quad{_, _, _, _} _: good
     case T.Fork{_, _} 0n: good
     case T.Fork{_, _} 1n: good
     case T.Fork{_, _} 2n: good

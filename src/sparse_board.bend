@@ -2,12 +2,16 @@ import Base
 import ../laws/move_rules.bend as C
 import ./occupied_squares.bend as S
 
-# Empty runs make reads and writes proportional to the number of men.
-# expand is the Board used by the laws and is erased from the hot path.
+# Store each piece together with the number of empty squares before it.
+# The final gap preserves the length even for boards shorter than 64.
 type Board is Data:
-  End{}
-  EmptyRun{count: Nat, tail: Board}
-  Occupied{white: Bool, kind: C.KindOfMan, tail: Board}
+  End{gap: Nat}
+  Occupied{gap: Nat, white: Bool, kind: C.KindOfMan, tail: Board}
+
+def gap(t: Board) -> Nat:
+  match t:
+    case End{n}: n
+    case Occupied{n, _, _, _}: n
 
 def blanks(n: Nat, tail: C.Board) -> C.Board:
   match n:
@@ -16,20 +20,49 @@ def blanks(n: Nat, tail: C.Board) -> C.Board:
 
 def expand(t: Board) -> C.Board:
   match t:
-    case End{}: []
-    case EmptyRun{n, rest}: blanks(n, expand(rest))
-    case Occupied{w, k, rest}: C.Man{w, k} <> expand(rest)
+    case End{n}: blanks(n, [])
+    case Occupied{n, w, k, rest}: blanks(n, C.Man{w, k} <> expand(rest))
+
+# When a sparse lookup misses we still need a full child position. Keep
+# this conversion tail recursive so the move loop can stay in one task.
+def blanks_rev(n: Nat, acc: C.Board) -> C.Board:
+  match n:
+    case 0n: acc
+    case 1n+d: blanks_rev(d, C.Vacant{} <> acc)
+
+def backwards(t: Board, acc: C.Board) -> C.Board:
+  match t:
+    case End{n}: blanks_rev(n, acc)
+    case Occupied{n, w, k, rest}: backwards(rest, C.Man{w, k} <> blanks_rev(n, acc))
+
+def materialize(t: Board) -> C.Board: List.reverse(&2, C.Cell, backwards(t, []))
+
+def restore(+n: Nat, +acc: C.Board, +t: C.Board) ->
+    {List.reverse.go(&2, C.Cell, blanks_rev(n, acc), t) == List.reverse.go(&2, C.Cell, acc, blanks(n, t)) : C.Board}:
+  match n:
+    case 0n: {==}
+    case 1n++i: restore(i, C.Vacant{} <> acc, t)
+
+def restored(+t: Board, +acc: C.Board) ->
+    {List.reverse(&2, C.Cell, backwards(t, acc)) == List.reverse.go(&2, C.Cell, acc, expand(t)) : C.Board}:
+  match t:
+    case End{+n}: restore(n, acc, [])
+    case Occupied{+n, +w, +k, +rest}:
+      +v = {C.Man{w, k} <> blanks_rev(n, acc) : C.Board}
+      Equal.trans(C.Board, List.reverse(&2, C.Cell, backwards(rest, v)), List.reverse.go(&2, C.Cell, v, expand(rest)),
+        List.reverse.go(&2, C.Cell, acc, expand(t)), restored(rest, v), restore(n, acc, C.Man{w, k} <> expand(rest)))
+
+def materialized(+t: Board) -> {materialize(t) == expand(t) : C.Board}: restored(t, [])
 
 def pad(n: Nat, t: Board) -> Board:
-  match n t:
-    case 0n b: b
-    case 1n+j EmptyRun{d, tail}: EmptyRun{1n+Nat.add(j, d), tail}
-    case 1n+j b: EmptyRun{1n+j, b}
+  match t:
+    case End{d}: End{Nat.add(n, d)}
+    case Occupied{d, w, k, rest}: Occupied{Nat.add(n, d), w, k, rest}
 
-def cell(c: C.Cell, t: Board) -> Board:
+def place(n: Nat, c: C.Cell, t: Board) -> Board:
   match c:
-    case C.Vacant{}: pad(1n, t)
-    case C.Man{w, k}: Occupied{w, k, t}
+    case C.Vacant{}: pad(1n+n, t)
+    case C.Man{w, k}: Occupied{n, w, k, t}
 
 def above(+n: Nat, +d: Nat, +t: C.Board) -> {blanks(Nat.add(n, d), t) == blanks(n, blanks(d, t)) : C.Board}:
   match n:
@@ -37,73 +70,110 @@ def above(+n: Nat, +d: Nat, +t: C.Board) -> {blanks(Nat.add(n, d), t) == blanks(
     case 1n++j: Equal.cong(C.Board, C.Board, b => C.Vacant{} <> b, blanks(Nat.add(j, d), t), blanks(j, blanks(d, t)), above(j, d, t))
 
 def padded(+n: Nat, +t: Board) -> {expand(pad(n, t)) == blanks(n, expand(t)) : C.Board}:
-  match n t:
-    case 0n _: {==}
-    case 1n+_ End{}: {==}
-    case 1n++j EmptyRun{+d, +rest}:
-      Equal.cong(C.Board, C.Board, b => C.Vacant{} <> b, blanks(Nat.add(j, d), expand(rest)), blanks(j, blanks(d, expand(rest))), above(j, d, expand(rest)))
-    case 1n+_ Occupied{_, _, _}: {==}
+  match t:
+    case End{+d}: above(n, d, [])
+    case Occupied{+d, +w, +k, +rest}: above(n, d, C.Man{w, k} <> expand(rest))
 
-def placed(+c: C.Cell, +t: Board) -> {expand(cell(c, t)) == c <> expand(t) : C.Board}:
+def shift(+n: Nat, +b: C.Board) ->
+    {blanks(1n+n, b) == blanks(n, C.Vacant{} <> b) : C.Board}:
+  match n:
+    case 0n: {==}
+    case 1n++j: Equal.cong(C.Board, C.Board, v => C.Vacant{} <> v, blanks(1n+j, b), blanks(j, C.Vacant{} <> b), shift(j, b))
+
+def placed(+n: Nat, +c: C.Cell, +t: Board) -> {expand(place(n, c, t)) == blanks(n, c <> expand(t)) : C.Board}:
   match c:
-    case C.Vacant{}: padded(1n, t)
+    case C.Vacant{}:
+      Equal.trans(C.Board, expand(pad(1n+n, t)), blanks(1n+n, expand(t)), blanks(n, c <> expand(t)), padded(1n+n, t), shift(n, expand(t)))
     case C.Man{_, _}: {==}
 
-def skip(inside: Bool, rest: Unit -> C.Cell) -> C.Cell:
-  match inside:
-    case True{}: C.Vacant{}
-    case False{}: rest(Unit{})
+def seek(t: Board, before: Bool, i: Nat) -> C.Cell:
+  match t before i:
+    case End{_} _ _: C.Vacant{}
+    case Occupied{_, _, _, _} True{} _: C.Vacant{}
+    case Occupied{_, w, k, _} False{} 0n: C.Man{w, k}
+    case Occupied{_, _, _, +r} False{} 1n++j:
+      +d = gap(r)
+      seek(r, Nat.is_lt(j, d), Nat.sub(j, d))
 
-def choose(inside: Bool, a: Unit -> Board, b: Unit -> Board) -> Board:
-  match inside:
-    case True{}: a(Unit{})
-    case False{}: b(Unit{})
-
-def get(t: Board, +i: Nat) -> C.Cell:
-  match t i:
-    case End{} _: C.Vacant{}
-    case Occupied{w, k, _} 0n: C.Man{w, k}
-    case Occupied{_, _, rest} 1n+j: get(rest, j)
-    case EmptyRun{+n, rest} +j: skip(Nat.is_lt(j, n), u => get(rest, Nat.sub(j, n)))
+def get(+t: Board, +i: Nat) -> C.Cell:
+  +d = gap(t)
+  seek(t, Nat.is_lt(i, d), Nat.sub(i, d))
 
 def at(t: Board, i: U32) -> C.Cell: get(t, U32.to_nat(i))
 
-def write(t: Board, +i: Nat, +c: C.Cell) -> Board:
-  match t i:
-    case End{} _: End{}
-    case Occupied{_, _, r} 0n: cell(c, r)
-    case Occupied{w, k, r} 1n+j: Occupied{w, k, write(r, j, c)}
-    case EmptyRun{+n, +r} +j:
-      choose(Nat.is_lt(j, n), u => pad(j, cell(c, pad(Nat.sub(n, 1n+j), r))), u => pad(n, write(r, Nat.sub(j, n), c)))
+def read_end(+n: Nat, +i: Nat) ->
+    {C.Vacant{} == C.get_cell(List.get(&2, C.Cell, blanks(n, []), i)) : C.Cell}:
+  match n i:
+    case 0n _: {==}
+    case 1n+_ 0n: {==}
+    case 1n++d 1n++j: read_end(d, j)
 
-def put(t: Board, i: U32, c: C.Cell) -> Board: write(t, U32.to_nat(i), c)
-
-def blank_get(+n: Nat, +i: Nat, +tail: C.Board) ->
-    {skip(Nat.is_lt(i, n), u => C.get_cell(List.get(&2, C.Cell, tail, Nat.sub(i, n)))) == C.get_cell(List.get(&2, C.Cell, blanks(n, tail), i)) : C.Cell}:
+def read_man(+n: Nat, +i: Nat, +w: Bool, +k: C.KindOfMan, +r: Board, +len: Nat,
+    rest: @+j:Nat -> {get(r, j) == C.get_cell(List.get(&2, C.Cell, expand(r), j)) : C.Cell}) ->
+    {seek(Occupied{len, w, k, r}, Nat.is_lt(i, n), Nat.sub(i, n)) == C.get_cell(List.get(&2, C.Cell, blanks(n, C.Man{w, k} <> expand(r)), i)) : C.Cell}:
   match n i:
     case 0n 0n: {==}
-    case 0n 1n+_: {==}
+    case 0n 1n++j: rest(j)
     case 1n+_ 0n: {==}
-    case 1n++d 1n++j: blank_get(d, j, tail)
-
-def skip_eq(+ok: Bool, f: Unit -> C.Cell, g: Unit -> C.Cell, eq: {f(Unit{}) == g(Unit{}) : C.Cell}) ->
-    {skip(ok, f) == skip(ok, g) : C.Cell}:
-  match ok:
-    case True{}: {==}
-    case False{}: eq
+    case 1n++d 1n++j: read_man(d, j, w, k, r, len, rest)
 
 def read_exact(+t: Board, +i: Nat) -> {get(t, i) == C.get_cell(List.get(&2, C.Cell, expand(t), i)) : C.Cell}:
-  match t i:
-    case End{} _: {==}
-    case Occupied{_, _, _} 0n: {==}
-    case Occupied{_, _, +r} 1n++j: read_exact(r, j)
-    case EmptyRun{+n, +r} +j:
-      +off = Nat.sub(j, n)
-      +value = C.get_cell(List.get(&2, C.Cell, expand(r), off))
-      Equal.trans(C.Cell, get(t, j), skip(Nat.is_lt(j, n), u => value), C.get_cell(List.get(&2, C.Cell, expand(t), j)),
-        skip_eq(Nat.is_lt(j, n), u => get(r, off), u => value, read_exact(r, off)), blank_get(n, j, expand(r)))
+  match t:
+    case End{+n}: read_end(n, i)
+    case Occupied{+n, +w, +k, +r}: read_man(n, i, w, k, r, n, +j => read_exact(r, j))
 
 def at_exact(+t: Board, +s: U32) -> {at(t, s) == C.at(expand(t), s) : C.Cell}: read_exact(t, U32.to_nat(s))
+
+# Copy only the prefix of a changed square. Everything after it stays shared.
+def rebuild(path: Board, t: Board) -> Board:
+  match path:
+    case End{_}: t
+    case Occupied{n, w, k, prev}: rebuild(prev, Occupied{n, w, k, t})
+
+def prefix(path: Board, t: C.Board) -> C.Board:
+  match path:
+    case End{_}: t
+    case Occupied{n, w, k, prev}: prefix(prev, blanks(n, C.Man{w, k} <> t))
+
+def rebuilt(+path: Board, +t: Board) -> {expand(rebuild(path, t)) == prefix(path, expand(t)) : C.Board}:
+  match path:
+    case End{_}: {==}
+    case Occupied{+n, +w, +k, +prev}: rebuilt(prev, Occupied{n, w, k, t})
+
+def update(t: Board, before: Bool, off: Nat, +i: Nat, c: C.Cell, path: Board) -> Board:
+  match t before off:
+    case End{n} True{} _: rebuild(path, place(i, c, End{Nat.sub(n, 1n+i)}))
+    case End{n} False{} _: rebuild(path, End{n})
+    case Occupied{n, w, k, r} True{} _: rebuild(path, place(i, c, Occupied{Nat.sub(n, 1n+i), w, k, r}))
+    case Occupied{n, _, _, r} False{} 0n: rebuild(path, place(n, c, r))
+    case Occupied{n, w, k, +r} False{} 1n++j:
+      +d = gap(r)
+      update(r, Nat.is_lt(j, d), Nat.sub(j, d), j, c, Occupied{n, w, k, path})
+
+def write(+t: Board, +i: Nat, c: C.Cell, path: Board) -> Board:
+  +d = gap(t)
+  update(t, Nat.is_lt(i, d), Nat.sub(i, d), i, c, path)
+
+# Keep the first four pending pieces in locals. An arbitrary suffix
+# still uses the general tail-recursive writer.
+def change(~more: Board -> Nat -> C.Cell -> Board, t: Board, before: Bool, off: Nat, +i: Nat, c: C.Cell) -> Board:
+  match t before off:
+    case End{n} True{} _: place(i, c, End{Nat.sub(n, 1n+i)})
+    case End{n} False{} _: End{n}
+    case Occupied{n, w, k, r} True{} _: place(i, c, Occupied{Nat.sub(n, 1n+i), w, k, r})
+    case Occupied{n, _, _, r} False{} 0n: place(n, c, r)
+    case Occupied{n, w, k, r} False{} 1n+j: Occupied{n, w, k, more(r, j, c)}
+
+def change_one(~more: Board -> Nat -> C.Cell -> Board, +t: Board, +i: Nat, c: C.Cell) -> Board:
+  +d = gap(t)
+  change(~more, t, Nat.is_lt(i, d), Nat.sub(i, d), i, c)
+
+def rest(t: Board, i: Nat, c: C.Cell) -> Board: write(t, i, c, End{0n})
+
+def one(t: Board, i: Nat, c: C.Cell) -> Board: change_one(~rest, t, i, c)
+def two(t: Board, i: Nat, c: C.Cell) -> Board: change_one(~one, t, i, c)
+def three(t: Board, i: Nat, c: C.Cell) -> Board: change_one(~two, t, i, c)
+def put(t: Board, i: U32, c: C.Cell) -> Board: change_one(~three, t, U32.to_nat(i), c)
 
 def pick(on: Bool, a: Unit -> C.Board, b: Unit -> C.Board) -> C.Board:
   match on:
@@ -136,43 +206,84 @@ def blank_set(+n: Nat, +i: Nat, +c: C.Cell, +t: C.Board) -> {skip_set(n, i, c, t
         {_ == C.Vacant{} <> List.set(&2, C.Cell, blanks(d, t), j, c) : C.Board}
       Equal.cong(C.Board, C.Board, b => C.Vacant{} <> b, skip_set(d, j, c, t), List.set(&2, C.Cell, blanks(d, t), j, c), blank_set(d, j, c, t))
 
-def put_run(+on: Bool, +n: Nat, +j: Nat, +c: C.Cell, +t: Board, rest: Unit -> Board,
-    eq: {expand(rest(Unit{})) == List.set(&2, C.Cell, expand(t), Nat.sub(j, n), c) : C.Board}) ->
-    {expand(choose(on, u => pad(j, cell(c, pad(Nat.sub(n, 1n+j), t))), u => pad(n, rest(Unit{})))) ==
-     pick(on, u => blanks(j, c <> blanks(Nat.sub(n, 1n+j), expand(t))), u => blanks(n, List.set(&2, C.Cell, expand(t), Nat.sub(j, n), c))) : C.Board}:
-  match on:
-    case True{}:
-      +d = Nat.sub(n, 1n+j)
-      +r = pad(d, t)
-      %Equal.sym(C.Board, expand(pad(j, cell(c, r))), blanks(j, expand(cell(c, r))), padded(j, cell(c, r))) :
-        {_ == blanks(j, c <> blanks(d, expand(t))) : C.Board}
-      %Equal.sym(C.Board, expand(cell(c, r)), c <> expand(r), placed(c, r)) :
-        {blanks(j, _) == blanks(j, c <> blanks(d, expand(t))) : C.Board}
-      Equal.cong(C.Board, C.Board, b => blanks(j, c <> b), expand(r), blanks(d, expand(t)), padded(d, t))
-    case False{}:
-      %Equal.sym(C.Board, expand(pad(n, rest(Unit{}))), blanks(n, expand(rest(Unit{}))), padded(n, rest(Unit{}))) :
-        {_ == blanks(n, List.set(&2, C.Cell, expand(t), Nat.sub(j, n), c)) : C.Board}
-      Equal.cong(C.Board, C.Board, b => blanks(n, b), expand(rest(Unit{})), List.set(&2, C.Cell, expand(t), Nat.sub(j, n), c), eq)
+def replaced(+path: Board, +n: Nat, +c: C.Cell, +t: Board) ->
+    {expand(rebuild(path, place(n, c, t))) == prefix(path, blanks(n, c <> expand(t))) : C.Board}:
+  %placed(n, c, t) : {expand(rebuild(path, place(n, c, t))) == prefix(path, _) : C.Board}
+  rebuilt(path, place(n, c, t))
 
-def write_exact(+t: Board, +i: Nat, +c: C.Cell) -> {expand(write(t, i, c)) == List.set(&2, C.Cell, expand(t), i, c) : C.Board}:
-  match t i:
-    case End{} _: {==}
-    case Occupied{_, _, +r} 0n: placed(c, r)
-    case Occupied{+w, +k, +r} 1n++j:
-      Equal.cong(C.Board, C.Board, b => C.Man{w, k} <> b, expand(write(r, j, c)), List.set(&2, C.Cell, expand(r), j, c), write_exact(r, j, c))
-    case EmptyRun{+n, +r} +j:
-      +off = Nat.sub(j, n)
-      Equal.trans(C.Board, expand(write(t, j, c)), skip_set(n, j, c, expand(r)), List.set(&2, C.Cell, expand(t), j, c),
-        put_run(Nat.is_lt(j, n), n, j, c, r, u => write(r, off, c), write_exact(r, off, c)), blank_set(n, j, c, expand(r)))
+def write_end(+n: Nat, +i: Nat, +c: C.Cell, +path: Board, +before: Bool, +off: Nat) ->
+    {expand(update(End{n}, before, off, i, c, path)) ==
+     prefix(path, pick(before, u => blanks(i, c <> blanks(Nat.sub(n, 1n+i), [])), u => blanks(n, List.set(&2, C.Cell, [], off, c)))) : C.Board}:
+  match before:
+    case True{}: replaced(path, i, c, End{Nat.sub(n, 1n+i)})
+    case False{}: rebuilt(path, End{n})
 
-def put_exact(+t: Board, +s: U32, +c: C.Cell) -> {expand(put(t, s, c)) == C.put(expand(t), s, c) : C.Board}: write_exact(t, U32.to_nat(s), c)
+def write_man(+n: Nat, +i: Nat, +w: Bool, +k: C.KindOfMan, +r: Board, +c: C.Cell, +path: Board, +before: Bool, +off: Nat,
+    rest: @+j:Nat -> {expand(write(r, j, c, Occupied{n, w, k, path})) == prefix(Occupied{n, w, k, path}, List.set(&2, C.Cell, expand(r), j, c)) : C.Board}) ->
+    {expand(update(Occupied{n, w, k, r}, before, off, i, c, path)) ==
+     prefix(path, pick(before, u => blanks(i, c <> blanks(Nat.sub(n, 1n+i), C.Man{w, k} <> expand(r))),
+       u => blanks(n, List.set(&2, C.Cell, C.Man{w, k} <> expand(r), off, c)))) : C.Board}:
+  match before off:
+    case True{} _: replaced(path, i, c, Occupied{Nat.sub(n, 1n+i), w, k, r})
+    case False{} 0n: replaced(path, n, c, r)
+    case False{} 1n++j: rest(j)
 
-def scan(t: Board, n: Nat, +s: U32, acc: S.Men) -> S.Men:
+def write_exact(+t: Board, +i: Nat, +c: C.Cell, +path: Board) ->
+    {expand(write(t, i, c, path)) == prefix(path, List.set(&2, C.Cell, expand(t), i, c)) : C.Board}:
+  match t:
+    case End{+n}:
+      %blank_set(n, i, c, []) : {expand(write(t, i, c, path)) == prefix(path, _) : C.Board}
+      write_end(n, i, c, path, Nat.is_lt(i, n), Nat.sub(i, n))
+    case Occupied{+n, +w, +k, +r}:
+      %blank_set(n, i, c, C.Man{w, k} <> expand(r)) : {expand(write(t, i, c, path)) == prefix(path, _) : C.Board}
+      write_man(n, i, w, k, r, c, path, Nat.is_lt(i, n), Nat.sub(i, n), +j => write_exact(r, j, c, Occupied{n, w, k, path}))
+
+def changed_end(~more: Board -> Nat -> C.Cell -> Board, +n: Nat, +i: Nat, +c: C.Cell, +before: Bool, +off: Nat) ->
+    {expand(change(~more, End{n}, before, off, i, c)) ==
+     pick(before, u => blanks(i, c <> blanks(Nat.sub(n, 1n+i), [])), u => blanks(n, List.set(&2, C.Cell, [], off, c))) : C.Board}:
+  match before:
+    case True{}: placed(i, c, End{Nat.sub(n, 1n+i)})
+    case False{}: {==}
+
+def changed_man(~more: Board -> Nat -> C.Cell -> Board, +n: Nat, +i: Nat, +w: Bool, +k: C.KindOfMan, +r: Board, +c: C.Cell, +before: Bool, +off: Nat,
+    ok: @+j:Nat -> {expand(more(r, j, c)) == List.set(&2, C.Cell, expand(r), j, c) : C.Board}) ->
+    {expand(change(~more, Occupied{n, w, k, r}, before, off, i, c)) ==
+     pick(before, u => blanks(i, c <> blanks(Nat.sub(n, 1n+i), C.Man{w, k} <> expand(r))),
+       u => blanks(n, List.set(&2, C.Cell, C.Man{w, k} <> expand(r), off, c))) : C.Board}:
+  match before off:
+    case True{} _: placed(i, c, Occupied{Nat.sub(n, 1n+i), w, k, r})
+    case False{} 0n: placed(n, c, r)
+    case False{} 1n++j: Equal.cong(C.Board, C.Board, v => blanks(n, C.Man{w, k} <> v),
+      expand(more(r, j, c)), List.set(&2, C.Cell, expand(r), j, c), ok(j))
+
+def changed(~more: Board -> Nat -> C.Cell -> Board, +t: Board, +i: Nat, +c: C.Cell,
+    ok: @+r:Board -> @+j:Nat -> {expand(more(r, j, c)) == List.set(&2, C.Cell, expand(r), j, c) : C.Board}) ->
+    {expand(change_one(~more, t, i, c)) == List.set(&2, C.Cell, expand(t), i, c) : C.Board}:
+  match t:
+    case End{+n}:
+      %blank_set(n, i, c, []) : {expand(change_one(~more, t, i, c)) == _ : C.Board}
+      changed_end(~more, n, i, c, Nat.is_lt(i, n), Nat.sub(i, n))
+    case Occupied{+n, +w, +k, +r}:
+      %blank_set(n, i, c, C.Man{w, k} <> expand(r)) : {expand(change_one(~more, t, i, c)) == _ : C.Board}
+      changed_man(~more, n, i, w, k, r, c, Nat.is_lt(i, n), Nat.sub(i, n), ok(r))
+
+def put_exact(+t: Board, +s: U32, +c: C.Cell) -> {expand(put(t, s, c)) == C.put(expand(t), s, c) : C.Board}:
+  changed(~three, t, U32.to_nat(s), c, +u => +i =>
+    changed(~two, u, i, c, +v => +j =>
+      changed(~one, v, j, c, +a => +n =>
+        changed(~rest, a, n, c, +b => +m => write_exact(b, m, c, End{0n})))))
+
+def collect(t: Board, n: Nat, +s: U32, acc: S.Men) -> S.Men:
   match t n:
-    case _ 0n: acc
-    case End{} _: acc
-    case Occupied{w, k, r} 1n+j: scan(r, j, U32.inc(s), S.Man{s, w, k} <> acc)
-    case EmptyRun{+d, r} +j: scan(r, Nat.sub(j, d), S.offset(Nat.min(j, d), s), acc)
+    case End{_} _: acc
+    case Occupied{_, _, _, _} 0n: acc
+    case Occupied{_, w, k, +r} 1n++j:
+      +d = gap(r)
+      collect(r, Nat.sub(j, d), S.offset(Nat.min(j, d), U32.inc(s)), S.Man{s, w, k} <> acc)
+
+def scan(+t: Board, +n: Nat, s: U32, acc: S.Men) -> S.Men:
+  +d = gap(t)
+  collect(t, Nat.sub(n, d), S.offset(Nat.min(n, d), s), acc)
 
 def men(t: Board) -> S.Men: scan(t, 64n, 0, [])
 
@@ -184,14 +295,25 @@ def empty_scan(+d: Nat, +n: Nat, +s: U32, +r: C.Board, +acc: S.Men) ->
     case 1n+_ 0n: {==}
     case 1n++i 1n++j: empty_scan(i, j, U32.inc(s), r, acc)
 
+def collected_end(+d: Nat, +n: Nat, +s: U32, +acc: S.Men) ->
+    {collect(End{d}, n, s, acc) == S.collect(n, s, [], acc) : S.Men}:
+  match n:
+    case 0n: {==}
+    case 1n+_: {==}
+
+def collected_man(+d: Nat, +w: Bool, +k: C.KindOfMan, +r: Board, +n: Nat, +s: U32, +acc: S.Men,
+    rest: @+j:Nat -> {scan(r, j, U32.inc(s), S.Man{s, w, k} <> acc) == S.collect(j, U32.inc(s), expand(r), S.Man{s, w, k} <> acc) : S.Men}) ->
+    {collect(Occupied{d, w, k, r}, n, s, acc) == S.collect(n, s, C.Man{w, k} <> expand(r), acc) : S.Men}:
+  match n:
+    case 0n: {==}
+    case 1n++j: rest(j)
+
 def scanned(+t: Board, +n: Nat, +s: U32, +acc: S.Men) -> {scan(t, n, s, acc) == S.collect(n, s, expand(t), acc) : S.Men}:
-  match t n:
-    case _ 0n: {==}
-    case End{} 1n+_: {==}
-    case Occupied{+w, +k, +r} 1n++j: scanned(r, j, U32.inc(s), S.Man{s, w, k} <> acc)
-    case EmptyRun{+d, +r} 1n++j:
-      +n = {1n+j : Nat}
-      +len = Nat.sub(n, d)
+  match t:
+    case End{+d}:
+      %empty_scan(d, n, s, [], acc) : {scan(t, n, s, acc) == _ : S.Men}
+      collected_end(d, Nat.sub(n, d), S.offset(Nat.min(n, d), s), acc)
+    case Occupied{+d, +w, +k, +r}:
       +next = S.offset(Nat.min(n, d), s)
-      Equal.trans(S.Men, scan(r, len, next, acc), S.collect(len, next, expand(r), acc), S.collect(n, s, expand(t), acc),
-        scanned(r, len, next, acc), empty_scan(d, n, s, expand(r), acc))
+      %empty_scan(d, n, s, C.Man{w, k} <> expand(r), acc) : {scan(t, n, s, acc) == _ : S.Men}
+      collected_man(d, w, k, r, Nat.sub(n, d), next, acc, +j => scanned(r, j, U32.inc(next), S.Man{next, w, k} <> acc))

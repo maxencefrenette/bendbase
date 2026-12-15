@@ -13,9 +13,7 @@ import ./move_exact.bend as E
 
 def quiet(+q: C.Position, +k: Addr.Key, on: Bool,
           eq: Bool, tail: D.Edges) -> D.Edges:
-  match on eq:
-    case True{} True{}: D.prepend(k, tail)
-    case _ _: D.Other{q, False{}, tail}
+  D.quiet(q, k, on, eq, tail)
 
 def edges(+w: Nat, +s: I.Layout, +cache: B.Stock, xs: E.Rows) -> D.Edges:
   match xs:

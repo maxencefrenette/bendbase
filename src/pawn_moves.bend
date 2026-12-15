@@ -276,6 +276,6 @@ def steps(+p: C.Position, +n: Nat, valid: {R.squares(n) == True{} : Bool}) -> Al
   match p:
     case C.Pos{+b, +w, +r, +ep, +h}: sources(C.Pos{b, w, r, ep, h}, n, valid)
 
-def legal(+p: C.Position) -> All(C.clock(p), R.rank(p), Fast.moves(p, 64n)):
-  %Equal.sym(E.Rows, Fast.moves(p, 64n), E.moves_to(p, 64n), Fast.exact(p, 64n)) : All(C.clock(p), R.rank(p), _)
+def legal(+p: C.Position) -> All(C.clock(p), R.rank(p), Fast.all_moves(p)):
+  %Equal.sym(E.Rows, Fast.all_moves(p), E.moves_to(p, 64n), Fast.reference(p)) : All(C.clock(p), R.rank(p), _)
   steps(p, 64n, R.all_squares())

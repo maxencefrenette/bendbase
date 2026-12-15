@@ -110,28 +110,28 @@ def dests(+ok: Bool, +board: C.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +a: 
     case 0n: []
     case 1n++i: E.append(target(ok, board, w, r, ep, h, a, U32.from_nat(i), c), dests(ok, board, w, r, ep, h, a, c, i))
 
-def source(+board: C.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +a: U32, c: C.Cell) -> E.Rows:
+def source(n: Nat, +board: C.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +a: U32, c: C.Cell) -> E.Rows:
   match c:
     case C.Vacant{}: []
-    case C.Man{color, k}: dests(U32.is_lt(a, 64), board, w, r, ep, h, a, C.Man{color, k}, 64n)
+    case C.Man{color, k}: dests(U32.is_lt(a, 64), board, w, r, ep, h, a, C.Man{color, k}, n)
 
 def sources(+board: C.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, n: Nat) -> E.Rows:
   match n:
     case 0n: []
     case 1n++i:
       +a = U32.from_nat(i)
-      E.append(source(board, w, r, ep, h, a, C.at(board, a)), sources(board, w, r, ep, h, i))
+      E.append(source(64n, board, w, r, ep, h, a, C.at(board, a)), sources(board, w, r, ep, h, i))
 
-def own_source(ours: Bool, board: C.Board, w: Bool, r: U32, ep: U32, h: Nat, a: U32, color: Bool, k: C.KindOfMan) -> E.Rows:
+def own_source(n: Nat, ours: Bool, board: C.Board, w: Bool, r: U32, ep: U32, h: Nat, a: U32, color: Bool, k: C.KindOfMan) -> E.Rows:
   match ours:
     case False{}: []
-    case True{}: source(board, w, r, ep, h, a, C.Man{color, k})
+    case True{}: source(n, board, w, r, ep, h, a, C.Man{color, k})
 
 def from_men(xs: S.Men, +board: C.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat) -> E.Rows:
   match xs:
     case Nil{}: []
     case S.Man{a, +color, k} <> rest:
-      E.append(own_source(Bool.not(Bool.xor(w, color)), board, w, r, ep, h, a, color, k), from_men(rest, board, w, r, ep, h))
+      E.append(own_source(64n, Bool.not(Bool.xor(w, color)), board, w, r, ep, h, a, color, k), from_men(rest, board, w, r, ep, h))
 
 def all_moves(p: C.Position) -> E.Rows:
   match p:
@@ -254,11 +254,11 @@ def vacant_dests(+ok: Bool, +board: C.Board, +w: Bool, +r: U32, +ep: U32, +h: Na
     case 0n: {==}
     case 1n++i: vacant_dests(ok, board, w, r, ep, h, a, i)
 
-def source_dests(+board: C.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +a: U32, +c: C.Cell) ->
-    {source(board, w, r, ep, h, a, c) == dests(U32.is_lt(a, 64), board, w, r, ep, h, a, c, 64n) : E.Rows}:
+def source_dests(+n: Nat, +board: C.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +a: U32, +c: C.Cell) ->
+    {source(n, board, w, r, ep, h, a, c) == dests(U32.is_lt(a, 64), board, w, r, ep, h, a, c, n) : E.Rows}:
   match c:
-    case C.Vacant{}: Equal.sym(E.Rows, dests(U32.is_lt(a, 64), board, w, r, ep, h, a, C.Vacant{}, 64n), [],
-      vacant_dests(U32.is_lt(a, 64), board, w, r, ep, h, a, 64n))
+    case C.Vacant{}: Equal.sym(E.Rows, dests(U32.is_lt(a, 64), board, w, r, ep, h, a, C.Vacant{}, n), [],
+      vacant_dests(U32.is_lt(a, 64), board, w, r, ep, h, a, n))
     case C.Man{color, k}: {==}
 
 def sources_exact(+board: C.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +n: Nat) ->
@@ -269,10 +269,10 @@ def sources_exact(+board: C.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +n: Nat
       +p = {C.Pos{board, w, r, ep, h} : C.Position}
       +a = U32.from_nat(i)
       +c = C.at(board, a)
-      +one = source(board, w, r, ep, h, a, c)
+      +one = source(64n, board, w, r, ep, h, a, c)
       join(one, E.destinations(p, a, 64n), sources(board, w, r, ep, h, i), E.sources(p, i),
         Equal.trans(E.Rows, one, dests(U32.is_lt(a, 64), board, w, r, ep, h, a, c, 64n), E.destinations(p, a, 64n),
-          source_dests(board, w, r, ep, h, a, c), dests_exact(board, w, r, ep, h, a, 64n)), sources_exact(board, w, r, ep, h, i))
+          source_dests(64n, board, w, r, ep, h, a, c), dests_exact(board, w, r, ep, h, a, 64n)), sources_exact(board, w, r, ep, h, i))
 
 def off_square(+on: Bool, +board: C.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +k: C.KindOfMan) ->
     {options(on && False{}, board, w, r, ep, h, a, b, k) == [] : E.Rows}:
@@ -299,21 +299,21 @@ def enemy_dests(+n: Nat, +board: C.Board, +w: Bool, +color: Bool, +r: U32, +ep: 
       join(target(ok, board, w, r, ep, h, a, b, c), [], dests(ok, board, w, r, ep, h, a, c, j), [],
         off_target(ok, w, color, board, r, ep, h, a, b, k, enemy), enemy_dests(j, board, w, color, r, ep, h, a, k, enemy))
 
-def own_exact(+ours: Bool, +board: C.Board, +w: Bool, +color: Bool, +r: U32, +ep: U32, +h: Nat, +a: U32, +k: C.KindOfMan,
+def own_exact(+n: Nat, +ours: Bool, +board: C.Board, +w: Bool, +color: Bool, +r: U32, +ep: U32, +h: Nat, +a: U32, +k: C.KindOfMan,
               eq: {Bool.not(Bool.xor(w, color)) == ours : Bool}) ->
-    {own_source(ours, board, w, r, ep, h, a, color, k) == source(board, w, r, ep, h, a, C.Man{color, k}) : E.Rows}:
+    {own_source(n, ours, board, w, r, ep, h, a, color, k) == source(n, board, w, r, ep, h, a, C.Man{color, k}) : E.Rows}:
   match ours:
     case True{}: {==}
-    case False{}: Equal.sym(E.Rows, source(board, w, r, ep, h, a, C.Man{color, k}), [], enemy_dests(64n, board, w, color, r, ep, h, a, k, eq))
+    case False{}: Equal.sym(E.Rows, source(n, board, w, r, ep, h, a, C.Man{color, k}), [], enemy_dests(n, board, w, color, r, ep, h, a, k, eq))
 
 def from_step(+c: C.Cell, +a: U32, +rest: S.Men, +board: C.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat) ->
-    {from_men(S.keep(c, a, rest), board, w, r, ep, h) == E.append(source(board, w, r, ep, h, a, c), from_men(rest, board, w, r, ep, h)) : E.Rows}:
+    {from_men(S.keep(c, a, rest), board, w, r, ep, h) == E.append(source(64n, board, w, r, ep, h, a, c), from_men(rest, board, w, r, ep, h)) : E.Rows}:
   match c:
     case C.Vacant{}: {==}
     case C.Man{+color, +k}:
       +ours = Bool.not(Bool.xor(w, color))
       Equal.cong(E.Rows, E.Rows, xs => E.append(xs, from_men(rest, board, w, r, ep, h)),
-        own_source(ours, board, w, r, ep, h, a, color, k), source(board, w, r, ep, h, a, c), own_exact(ours, board, w, color, r, ep, h, a, k, {==}))
+        own_source(64n, ours, board, w, r, ep, h, a, color, k), source(64n, board, w, r, ep, h, a, c), own_exact(64n, ours, board, w, color, r, ep, h, a, k, {==}))
 
 def from_exact(+n: Nat, +board: C.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat) ->
     {from_men(S.gather(S.reference_sites(n), board, []), board, w, r, ep, h) == sources(board, w, r, ep, h, n) : E.Rows}:
@@ -323,9 +323,9 @@ def from_exact(+n: Nat, +board: C.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat) -
       +a = U32.from_nat(j)
       +c = C.at(board, a)
       +rest = S.gather(S.reference_sites(j), board, [])
-      %Equal.sym(E.Rows, from_men(S.keep(c, a, rest), board, w, r, ep, h), E.append(source(board, w, r, ep, h, a, c), from_men(rest, board, w, r, ep, h)),
+      %Equal.sym(E.Rows, from_men(S.keep(c, a, rest), board, w, r, ep, h), E.append(source(64n, board, w, r, ep, h, a, c), from_men(rest, board, w, r, ep, h)),
         from_step(c, a, rest, board, w, r, ep, h)) : {_ == sources(board, w, r, ep, h, 1n+j) : E.Rows}
-      Equal.cong(E.Rows, E.Rows, xs => E.append(source(board, w, r, ep, h, a, c), xs),
+      Equal.cong(E.Rows, E.Rows, xs => E.append(source(64n, board, w, r, ep, h, a, c), xs),
         from_men(rest, board, w, r, ep, h), sources(board, w, r, ep, h, j), from_exact(j, board, w, r, ep, h))
 
 def all_exact(+p: C.Position) -> {all_moves(p) == moves(p, 64n) : E.Rows}:
@@ -338,3 +338,6 @@ def all_exact(+p: C.Position) -> {all_moves(p) == moves(p, 64n) : E.Rows}:
 def exact(+p: C.Position, +n: Nat) -> {moves(p, n) == E.moves_to(p, n) : E.Rows}:
   match p:
     case C.Pos{+board, +w, +r, +ep, +h}: sources_exact(board, w, r, ep, h, n)
+
+def reference(+p: C.Position) -> {all_moves(p) == E.moves_to(p, 64n) : E.Rows}:
+  Equal.trans(E.Rows, all_moves(p), moves(p, 64n), E.moves_to(p, 64n), all_exact(p), exact(p, 64n))

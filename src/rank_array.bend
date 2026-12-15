@@ -4,15 +4,24 @@ import ./graph_profiles.bend as Q
 
 def rank(read: Array<U32> & U32) -> Array<U32> & Q.Ranks:
   (b, +code) = read
-  (b, Q.Rank{R.decode(code, U32.is_ne(U32.and(code, 1), 0))})
+  (b, Q.Rank{R.profile(code)})
 
-def joined(l: Q.Ranks, right: Array<U32> & Q.Ranks) -> Array<U32> & Q.Ranks:
-  (a, r) = right
-  (a, Q.join(l, r))
+# A depth-first walk passes the completed left sibling to the right
+# subtree. This keeps the array linear without a closure at every fork.
+def State() -> Type: Array<U32> & Maybe<&2, Q.Ranks>
 
-def then_right(left: Array<U32> & Q.Ranks, rest: Array<U32> -> Q.Ranks -> Array<U32> & Q.Ranks) -> Array<U32> & Q.Ranks:
-  (a, l) = left
-  rest(a, l)
+def start(a: Array<U32>) -> State: (a, None{})
+
+def left(done: Array<U32> & Q.Ranks) -> State:
+  (a, t) = done
+  (a, Some{t})
+
+def joined(l: Maybe<&2, Q.Ranks>, right: Array<U32> & Q.Ranks) -> Array<U32> & Q.Ranks:
+  match l:
+    case None{}: right
+    case Some{t}:
+      (a, r) = right
+      (a, Q.join(t, r))
 
 def finish(frozen: Array<U32> & Q.Ranks) -> Q.Ranks:
   (_, ranks) = frozen

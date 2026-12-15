@@ -49,10 +49,15 @@ def same(a: C.KindOfMan, b: C.KindOfMan) -> Bool:
     case C.Knight{} C.Knight{}: True{}
     case _ _: False{}
 
-def used(pair: M.Pairing, +k: U32) -> Bool:
-  match pair:
-    case M.Together{a, b}: distinct(k) && (Bool.not(same(M.kind(a), M.kind(b))) || U32.is_lt(square(k, 13n), square(k, 19n)))
-    case M.Apart{_, _}: distinct(k)
+def ordered_pair(p: M.Pairing) -> Bool:
+  match p:
+    case M.Together{a, b}: same(M.kind(a), M.kind(b))
+    case M.Apart{_, _}: False{}
+
+def arranged(sorted: Bool, +k: U32) -> Bool:
+  distinct(k) && (Bool.not(sorted) || U32.is_lt(square(k, 13n), square(k, 19n)))
+
+def used(pair: M.Pairing, +k: U32) -> Bool: arranged(ordered_pair(pair), k)
 
 # Only a rook on its original square with its king at home supplies a right.
 def rook_right(piece: M.Piece, +white: Bool, king: U32, square: U32) -> U32:
@@ -165,26 +170,26 @@ def unpacked(width: Nat, k: U32) -> U32: expand_slot(Nat.is_eq(width, 25n), k)
 
 def full_width(+width: Nat) -> Bool: Nat.is_eq(width, 25n) || Nat.is_eq(width, 29n)
 
-def ordered_pair(p: M.Pairing) -> Bool:
-  match p:
-    case M.Together{a, b}: same(M.kind(a), M.kind(b))
-    case M.Apart{_, _}: False{}
-
 # Preserve square order for identical officers, including the unused half
 # of their address space. Both orientations then have identical padding.
-def reflect(+p: M.Pairing, +k: U32) -> U32:
+def mirrored(sorted: Bool, +k: U32) -> U32:
   +x = square(k, 13n)
   +y = square(k, 19n)
   +a = Reflect.square(x)
   +b = Reflect.square(y)
-  +swap = ordered_pair(p) && Bool.xor(U32.is_lt(x, y), U32.is_lt(a, b))
+  +swap = sorted && Bool.xor(U32.is_lt(x, y), U32.is_lt(a, b))
   U32.or(Reflect.kings(k), U32.or(U32.shln(C.choose(swap, b, a), 13n),
     U32.or(U32.shln(C.choose(swap, a, b), 19n), U32.shln(Reflect.rights(U32.shrn(k, 25n)), 25n))))
 
-def orient(flip: Bool, p: M.Pairing, k: U32) -> U32:
+def reflect(p: M.Pairing, k: U32) -> U32: mirrored(ordered_pair(p), k)
+
+def turn_board(flip: Bool, sorted: Bool, k: U32) -> U32:
   match flip:
     case False{}: k
-    case True{}: reflect(p, k)
+    case True{}: mirrored(sorted, k)
+
+def orient(flip: Bool, p: M.Pairing, k: U32) -> U32:
+  turn_board(flip, ordered_pair(p), k)
 
 def flipped(owner: Bool, width: Nat) -> Bool: Bool.not(owner) && full_width(width)
 

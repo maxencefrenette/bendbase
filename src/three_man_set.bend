@@ -17,12 +17,12 @@ import ./three_man_table.bend as Officer
 # are added. The rook trie holds both the ordinary and castling-rights keys.
 def build(+pieces: List<&2, A.Piece>, +layouts: List<&2, I.Layout>, width: Nat) -> B.Book:
   +officers = Pawn.singles(pieces, width, B.Empty{})
-  Pawn.fill(False{}, layouts, 13n, officers, officers)
+  Pawn.collect(False{}, layouts, 13n, officers)
 
 def built(+pieces: List<&2, A.Piece>, +layouts: List<&2, I.Layout>, +width: Nat) -> B.Good(build(pieces, layouts, width)):
   +officers = Pawn.singles(pieces, width, B.Empty{})
   +ok = Pawn.singles_good(pieces, width, B.Empty{}, Unit{})
-  Pawn.filled(False{}, layouts, 13n, officers, officers, ok, ok)
+  Pawn.collected(False{}, layouts, 13n, officers, ok)
 
 def generate() -> B.Book: build(Plan.officers(), Plan.layouts(Plan.Lone{}), 24n)
 

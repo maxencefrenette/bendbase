@@ -116,3 +116,12 @@ def empty_rows(+h: Nat, +xs: E.Rows) -> {L.no_moves(rows(h, xs)) == L.no_moves(x
   match xs:
     case Nil{}: {==}
     case _ <> _: {==}
+
+def all_moves(+p: C.Position, +h: Nat) ->
+    {rows(h, Fast.all_moves(p)) == Fast.all_moves(clocked(p, h)) : E.Rows}:
+  +q = clocked(p, h)
+  %Equal.sym(E.Rows, Fast.all_moves(p), Fast.moves(p, 64n), Fast.all_exact(p)) :
+    {rows(h, _) == Fast.all_moves(q) : E.Rows}
+  %Equal.sym(E.Rows, Fast.all_moves(q), Fast.moves(q, 64n), Fast.all_exact(q)) :
+    {rows(h, Fast.moves(p, 64n)) == _ : E.Rows}
+  fast_moves(p, h, 64n)

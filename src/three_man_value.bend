@@ -10,7 +10,7 @@ import ./material_weight.bend as W
 import ./pawnless_moves.bend as P
 
 def moves(p: C.Position) -> E.Rows:
-  Fast.moves(p, 64n)
+  Fast.all_moves(p)
 
 def terminal_value(below: Bool, mate: Bool) -> L.WDL:
   match below mate:

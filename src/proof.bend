@@ -405,7 +405,7 @@ def best_draw(+xs: List<&2, C.MoveResult>, drawn: Drawn(~p => F.value(p), positi
 
 def Laws.legal_moves_exact(p, m):
   Equal.trans(E.Rows, Laws.for_move(m, Laws.moves(p)), Laws.for_move(m, E.moves_to(p, 64n)), C.reference(p, m),
-    Equal.cong(E.Rows, E.Rows, ms => Laws.for_move(m, ms), Laws.moves(p), E.moves_to(p, 64n), Fast.exact(p, 64n)), E.exact(p, m))
+    Equal.cong(E.Rows, E.Rows, ms => Laws.for_move(m, ms), Laws.moves(p), E.moves_to(p, 64n), Fast.reference(p)), E.exact(p, m))
 
 def optimal_kings(+p: C.Position, +inv: Move.Invariant(p), live: {Laws.no_moves(Laws.moves(p)) == False{} : Bool}) ->
     {F.value(p) == Laws.best_child(~q => Laws.flip(F.value(q)), Laws.moves(p)) : Laws.WDL}:

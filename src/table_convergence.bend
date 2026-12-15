@@ -56,6 +56,9 @@ def same_exact(+a: T.Table, +b: T.Table, +ok: {same(a, b) == True{} : Bool}) -> 
     case T.Uniform{_} T.Packed{_, _}: Empty.absurd({a == b : T.Table}, Move.absurd_bool(ok))
     case T.Fork{_, _} T.Packed{_, _}: Empty.absurd({a == b : T.Table}, Move.absurd_bool(ok))
     case T.Packed{_, _} _: Empty.absurd({a == b : T.Table}, Move.absurd_bool(ok))
+    case T.Uniform{_} T.Quad{_, _, _, _}: Empty.absurd({a == b : T.Table}, Move.absurd_bool(ok))
+    case T.Fork{_, _} T.Quad{_, _, _, _}: Empty.absurd({a == b : T.Table}, Move.absurd_bool(ok))
+    case T.Quad{_, _, _, _} _: Empty.absurd({a == b : T.Table}, Move.absurd_bool(ok))
 
 type Iteration is Data:
   Running{table: T.Table}

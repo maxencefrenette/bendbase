@@ -306,6 +306,6 @@ def steps(+p: C.Position, +n: Nat, domain: W.Le(W.pieces(p), 2n)) -> All(C.clock
   match p:
     case C.Pos{+board, +w, +rights, +ep, +h}: source_steps(C.Pos{board, w, rights, ep, h}, n, domain)
 
-def legal(+p: C.Position, room: W.Le(W.pieces(p), 2n)) -> All(C.clock(p), W.pieces(p), Fast.moves(p, 64n)):
-  %Equal.sym(E.Rows, Fast.moves(p, 64n), E.moves_to(p, 64n), Fast.exact(p, 64n)) : All(C.clock(p), W.pieces(p), _)
+def legal(+p: C.Position, room: W.Le(W.pieces(p), 2n)) -> All(C.clock(p), W.pieces(p), Fast.all_moves(p)):
+  %Equal.sym(E.Rows, Fast.all_moves(p), E.moves_to(p, 64n), Fast.reference(p)) : All(C.clock(p), W.pieces(p), _)
   steps(p, 64n, room)

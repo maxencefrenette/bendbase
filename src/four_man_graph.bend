@@ -1,4 +1,6 @@
 import Base
+import ./small_address.bend as Short
+import ./previous_mover.bend as PreviousMover
 import ./table_address.bend as Addr
 import ../laws/move_rules.bend as C
 import ../laws/laws.bend as L
@@ -35,6 +37,14 @@ def address(layout: Layout, k: Addr.Key) -> Addr.Key:
   match layout:
     case Layout{_, _, width}: T.address(width, Addr.one(), Addr.zero(), k)
 
+def slot_address(layout: Layout, k: Addr.Key) -> Addr.Key:
+  match layout:
+    case Layout{_, _, width}: Short.clip(width, k)
+
+def addressed(+layout: Layout, +k: Addr.Key) -> {slot_address(layout, k) == address(layout, k) : Addr.Key}:
+  match layout:
+    case Layout{_, _, +w}: Short.clipped(w, k)
+
 def key(layout: Layout, p: C.Position) -> Addr.Key:
   match layout:
     case Layout{+pair, owner, width}: Addr.small(I.index(width, pair, owner, I.key(pair, p)))
@@ -52,11 +62,15 @@ def gate(on: Bool, run: Unit -> Bool) -> Bool:
 
 def inside(+p: C.Position) -> Bool: Castle.consistent(p) && Bool.not(W.single(W.pieces(p)))
 
+# A slot with the previous mover in check cannot be a probe root or a
+# successor of a legal move. Give such padding the ordinary draw label.
+def allowed(+p: C.Position) -> Bool: inside(p) && PreviousMover.safe(p)
+
 def usable(+layout: Layout, +k: Addr.Key, p: C.Position) -> Bool:
-  gate(candidates(layout, k), u => inside(p))
+  gate(candidates(layout, k), u => allowed(p))
 
 def enabled(+layout: Layout, +k: Addr.Key) -> Bool:
-  gate(candidates(layout, k), u => inside(position(layout, k, 0n)))
+  gate(candidates(layout, k), u => allowed(position(layout, k, 0n)))
 
 def accepted(+on: Bool, run: @u:Unit -> Bool, ok: {gate(on, run) == True{} : Bool}) -> {run(Unit{}) == True{} : Bool}:
   match on:
@@ -99,32 +113,36 @@ def same_time(+p: C.Position, +layout: Layout, +k: Addr.Key, +h: Nat,
 
 # Only an exceptional successor needs its board. Ordinary quiet edges store
 # an address, and each capture stores the resolved lower-material result.
-type Edges is Data:
+type Links<-V: Data, -X: Data> is Data:
   End{}
-  Indexed{key: U32, tail: Edges}
-  TwoKeys{a: U32, b: U32, tail: Edges}
-  ThreeKeys{a: U32, b: U32, c: U32, tail: Edges}
-  FourKeys{a: U32, b: U32, c: U32, d: U32, tail: Edges}
-  Wide{key: Addr.Key, tail: Edges}
-  Fixed{v: L.WDL, tail: Edges}
-  Other{p: C.Position, zero: Bool, tail: Edges}
+  Indexed{key: U32, tail: Links<V, X>}
+  TwoKeys{a: U32, b: U32, tail: Links<V, X>}
+  ThreeKeys{a: U32, b: U32, c: U32, tail: Links<V, X>}
+  FourKeys{a: U32, b: U32, c: U32, d: U32, tail: Links<V, X>}
+  Wide{key: Addr.Key, tail: Links<V, X>}
+  Fixed{v: V, tail: Links<V, X>}
+  Other{p: X, zero: Bool, tail: Links<V, X>}
 
 # Store up to four consecutive quiet destinations per allocation.
-def prepend_small(k: U32, tail: Edges) -> Edges:
+def prepend_small(~V: Data, ~X: Data, k: U32, tail: Links<V, X>) -> Links<V, X>:
   match tail:
     case Indexed{a, t}: TwoKeys{k, a, t}
     case TwoKeys{a, b, t}: ThreeKeys{k, a, b, t}
     case ThreeKeys{a, b, c, t}: FourKeys{k, a, b, c, t}
     case _: Indexed{k, tail}
 
-def pack(small: Bool, lo: U32, hi: U32, top: U32, tail: Edges) -> Edges:
+def pack(~V: Data, ~X: Data, small: Bool, lo: U32, hi: U32, top: U32, tail: Links<V, X>) -> Links<V, X>:
   match small:
-    case True{}: prepend_small(lo, tail)
+    case True{}: prepend_small(~V, ~X, lo, tail)
     case False{}: Wide{Addr.Words{lo, hi, top}, tail}
 
-def prepend(k: Addr.Key, tail: Edges) -> Edges:
+def link(~V: Data, ~X: Data, k: Addr.Key, tail: Links<V, X>) -> Links<V, X>:
   match k:
-    case Addr.Words{lo, +hi, +top}: pack(U32.is_eq(hi, 0) && U32.is_eq(top, 0), lo, hi, top, tail)
+    case Addr.Words{lo, +hi, +top}: pack(~V, ~X, U32.is_eq(hi, 0) && U32.is_eq(top, 0), lo, hi, top, tail)
+
+def Edges() -> Data: Links<L.WDL, C.Position>
+
+def prepend(k: Addr.Key, tail: Edges) -> Edges: link(~L.WDL, ~C.Position, k, tail)
 
 def quiet(+q: C.Position, +k: Addr.Key, on: Bool,
           eq: Bool, tail: Edges) -> Edges:
@@ -190,7 +208,7 @@ def evaluate_with(~fallback: @+f:Nat -> @+p:C.Position -> L.WDL, +f: Nat, +h: Na
     case Other{q, zero, tail}: evaluate_with(~fallback, f, h, prev, tail, L.better(acc, L.flip(fallback(f, G.clocked(q, C.next_clock(h, zero))))))
 
 def prepended_small(~fallback: @+f:Nat -> @+p:C.Position -> L.WDL, +f: Nat, +h: Nat, +prev: T.Table, +k: U32, +tail: Edges, +acc: L.WDL) ->
-    {evaluate_with(~fallback, f, h, prev, prepend_small(k, tail), acc) == evaluate_with(~fallback, f, h, prev, tail, small_score(prev, k, acc)) : L.WDL}:
+    {evaluate_with(~fallback, f, h, prev, prepend_small(~L.WDL, ~C.Position, k, tail), acc) == evaluate_with(~fallback, f, h, prev, tail, small_score(prev, k, acc)) : L.WDL}:
   match tail:
     case End{}: {==}
     case Indexed{_, _}: {==}
@@ -203,16 +221,16 @@ def prepended_small(~fallback: @+f:Nat -> @+p:C.Position -> L.WDL, +f: Nat, +h: 
 
 def packed(~fallback: @+f:Nat -> @+p:C.Position -> L.WDL, +f: Nat, +h: Nat, +prev: T.Table, +small: Bool, +lo: U32, +hi: U32, +top: U32, +tail: Edges, +acc: L.WDL,
     +yes: {U32.is_eq(hi, 0) && U32.is_eq(top, 0) == small : Bool}) ->
-    {evaluate_with(~fallback, f, h, prev, pack(small, lo, hi, top, tail), acc) == evaluate_with(~fallback, f, h, prev, tail, improve(prev, Addr.Words{lo, hi, top}, acc)) : L.WDL}:
+    {evaluate_with(~fallback, f, h, prev, pack(~L.WDL, ~C.Position, small, lo, hi, top, tail), acc) == evaluate_with(~fallback, f, h, prev, tail, improve(prev, Addr.Words{lo, hi, top}, acc)) : L.WDL}:
   match small:
     case False{}: {==}
     case True{}:
       %Equal.sym(U32, hi, 0, Move.eq_u32(hi, 0, K.and_left(U32.is_eq(hi, 0), U32.is_eq(top, 0), yes))) :
-        {evaluate_with(~fallback, f, h, prev, prepend_small(lo, tail), acc) == evaluate_with(~fallback, f, h, prev, tail, improve(prev, Addr.Words{lo, _, top}, acc)) : L.WDL}
+        {evaluate_with(~fallback, f, h, prev, prepend_small(~L.WDL, ~C.Position, lo, tail), acc) == evaluate_with(~fallback, f, h, prev, tail, improve(prev, Addr.Words{lo, _, top}, acc)) : L.WDL}
       %Equal.sym(U32, top, 0, Move.eq_u32(top, 0, K.and_right(U32.is_eq(hi, 0), U32.is_eq(top, 0), yes))) :
-        {evaluate_with(~fallback, f, h, prev, prepend_small(lo, tail), acc) == evaluate_with(~fallback, f, h, prev, tail, improve(prev, Addr.Words{lo, 0, _}, acc)) : L.WDL}
+        {evaluate_with(~fallback, f, h, prev, prepend_small(~L.WDL, ~C.Position, lo, tail), acc) == evaluate_with(~fallback, f, h, prev, tail, improve(prev, Addr.Words{lo, 0, _}, acc)) : L.WDL}
       %small_score_exact(prev, lo, acc) :
-        {evaluate_with(~fallback, f, h, prev, prepend_small(lo, tail), acc) == evaluate_with(~fallback, f, h, prev, tail, _) : L.WDL}
+        {evaluate_with(~fallback, f, h, prev, prepend_small(~L.WDL, ~C.Position, lo, tail), acc) == evaluate_with(~fallback, f, h, prev, tail, _) : L.WDL}
       prepended_small(~fallback, f, h, prev, lo, tail, acc)
 
 def prepended_with(~fallback: @+f:Nat -> @+p:C.Position -> L.WDL, +f: Nat, +h: Nat, +prev: T.Table, +k: Addr.Key, +tail: Edges, +acc: L.WDL) ->

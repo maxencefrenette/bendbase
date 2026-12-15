@@ -69,22 +69,39 @@ def clear_exact(+b: B.Board, +a: U32, +z: U32) -> {clear(B.men(b), a, z) == C.cl
   %Equal.sym(S.Men, B.men(b), S.occupied(dense), B.scanned(b, 64n, 0, [])) : {clear(_, a, z) == v : Bool}
   Equal.trans(Bool, clear(S.occupied(dense), a, z), v && True{}, v, collected(64n, 0, dense, a, z, [], {==}), identity(v))
 
+# Tail-recursive scans keep the board read-only in the inner move loop.
+def clear_path(xs: S.Men, +a: U32, +b: U32, open: Bool) -> Bool:
+  match xs open:
+    case Nil{} v: v
+    case _ <> _ False{}: False{}
+    case S.Man{s, _, _} <> rest True{}: clear_path(rest, a, b, Bool.not(C.between(a, b, s)))
+
+def path_exact(+xs: S.Men, +a: U32, +b: U32, +open: Bool) ->
+    {clear_path(xs, a, b, open) == open && clear(xs, a, b) : Bool}:
+  match xs open:
+    case Nil{} True{}: {==}
+    case Nil{} False{}: {==}
+    case _ <> _ False{}: {==}
+    case S.Man{+s, _, _} <> +rest True{}: path_exact(rest, a, b, Bool.not(C.between(a, b, s)))
+
 def line(on: Bool, xs: S.Men, a: U32, b: U32) -> Bool:
   match on:
     case False{}: False{}
-    case True{}: clear(xs, a, b)
+    case True{}: clear_path(xs, a, b, True{})
 
 def line_exact(+on: Bool, +t: B.Board, +a: U32, +b: U32) -> {line(on, B.men(t), a, b) == on && C.clear(B.expand(t), 0, a, b) : Bool}:
   match on:
     case False{}: {==}
-    case True{}: clear_exact(t, a, b)
+    case True{}: Equal.trans(Bool, clear_path(B.men(t), a, b, True{}), clear(B.men(t), a, b), C.clear(B.expand(t), 0, a, b), path_exact(B.men(t), a, b, True{}), clear_exact(t, a, b))
 
 def attack(xs: S.Men, w: Bool, k: C.KindOfMan, +a: U32, +b: U32) -> Bool:
   match k:
     case C.Bishop{}: line(A.diagonal(a, b), xs, a, b)
     case C.Rook{}: line(A.straight(a, b), xs, a, b)
     case C.Queen{}: line(A.queen_line(a, b), xs, a, b)
-    case other: C.attacks_from([], w, other, a, b)
+    case C.Knight{}: U32.is_eq(U32.mul(C.delta(C.file(a), C.file(b)), C.delta(C.rank(a), C.rank(b))), 2)
+    case C.King{}: U32.is_eq(U32.max(C.delta(C.file(a), C.file(b)), C.delta(C.rank(a), C.rank(b))), 1)
+    case C.Pawn{}: U32.is_eq(C.delta(C.file(a), C.file(b)), 1) && C.advance(w, a, b, 1)
 
 def attack_exact(+t: B.Board, +w: Bool, +k: C.KindOfMan, +a: U32, +b: U32) ->
     {attack(B.men(t), w, k, a, b) == C.attacks_from(B.expand(t), w, k, a, b) : Bool}:
@@ -109,49 +126,32 @@ def threat_exact(+t: B.Board, +enemy: Bool, +w: Bool, +k: C.KindOfMan, +a: U32, 
       Equal.trans(Bool, attack(B.men(t), w, k, a, b), C.attacks_from(B.expand(t), w, k, a, b), A.attacks(B.expand(t), w, k, a, b),
         attack_exact(t, w, k, a, b), Equal.sym(Bool, A.attacks(B.expand(t), w, k, a, b), C.attacks_from(B.expand(t), w, k, a, b), A.attacks_exact(B.expand(t), w, k, a, b)))
 
-def attacked(xs: S.Men, +all: S.Men, +w: Bool, +b: U32) -> Bool:
-  match xs:
-    case Nil{}: False{}
-    case S.Man{a, +color, k} <> rest: threat(Bool.not(Bool.xor(color, w)), all, color, k, a, b) || attacked(rest, all, w, b)
+def threats(xs: S.Men, +all: S.Men, +w: Bool, +b: U32, found: Bool) -> Bool:
+  match xs found:
+    case Nil{} v: v
+    case _ <> _ True{}: True{}
+    case S.Man{a, +color, k} <> rest False{}:
+      threats(rest, all, w, b, threat(Bool.not(Bool.xor(color, w)), all, color, k, a, b))
 
-def attacked_exact(+xs: S.Men, +t: B.Board, +w: Bool, +b: U32) -> {attacked(xs, B.men(t), w, b) == Safe.attacked(xs, B.expand(t), w, b) : Bool}:
-  match xs:
-    case Nil{}: {==}
-    case S.Man{+a, +color, +k} <> +rest:
+def threats_exact(+xs: S.Men, +t: B.Board, +w: Bool, +b: U32, +found: Bool) ->
+    {threats(xs, B.men(t), w, b, found) == found || Safe.attacked(xs, B.expand(t), w, b) : Bool}:
+  match xs found:
+    case Nil{} True{}: {==}
+    case Nil{} False{}: {==}
+    case _ <> _ True{}: {==}
+    case S.Man{+a, +color, +k} <> +rest False{}:
       +enemy = Bool.not(Bool.xor(color, w))
-      %threat_exact(t, enemy, color, k, a, b) : {attacked(xs, B.men(t), w, b) == _ || Safe.attacked(rest, B.expand(t), w, b) : Bool}
-      %attacked_exact(rest, t, w, b) : {attacked(xs, B.men(t), w, b) == threat(enemy, B.men(t), color, k, a, b) || _ : Bool}
-      {==}
+      %threat_exact(t, enemy, color, k, a, b) :
+        {threats(xs, B.men(t), w, b, False{}) == _ || Safe.attacked(rest, B.expand(t), w, b) : Bool}
+      threats_exact(rest, t, w, b, threat(enemy, B.men(t), color, k, a, b))
 
-def king(ours: Bool, +all: S.Men, w: Bool, s: U32) -> Bool:
-  match ours:
-    case False{}: True{}
-    case True{}: Bool.not(attacked(all, all, Bool.not(w), s))
+def danger(+xs: S.Men, w: Bool, s: U32) -> Bool:
+  threats(xs, xs, w, s, False{})
 
-def kings(xs: S.Men, +all: S.Men, +w: Bool) -> Bool:
-  match xs:
-    case Nil{}: True{}
-    case S.Man{s, color, k} <> rest: king(C.owns(~C.is_king, w, C.Man{color, k}), all, w, s) && kings(rest, all, w)
-
-def safe(b: B.Board, w: Bool) -> Bool:
-  +all = B.men(b)
-  kings(all, all, w)
-
-def king_exact(+ours: Bool, +t: B.Board, +w: Bool, +s: U32) ->
-    {king(ours, B.men(t), w, s) == Safe.king_safe(ours, B.men(t), B.expand(t), w, s) : Bool}:
-  match ours:
-    case False{}: {==}
-    case True{}: Equal.cong(Bool, Bool, Bool.not, attacked(B.men(t), B.men(t), Bool.not(w), s), Safe.attacked(B.men(t), B.expand(t), Bool.not(w), s), attacked_exact(B.men(t), t, Bool.not(w), s))
-
-def kings_exact(+xs: S.Men, +t: B.Board, +w: Bool) -> {kings(xs, B.men(t), w) == Safe.kings(xs, B.men(t), B.expand(t), w) : Bool}:
-  match xs:
-    case Nil{}: {==}
-    case S.Man{+s, +color, +k} <> +rest:
-      +ours = C.owns(~C.is_king, w, C.Man{color, k})
-      %king_exact(ours, t, w, s) : {kings(xs, B.men(t), w) == _ && Safe.kings(rest, B.men(t), B.expand(t), w) : Bool}
-      %kings_exact(rest, t, w) : {kings(xs, B.men(t), w) == king(ours, B.men(t), w, s) && _ : Bool}
-      {==}
-
-def safe_exact(+t: B.Board, +w: Bool) -> {safe(t, w) == Safe.safe(B.expand(t), w) : Bool}:
-  %B.scanned(t, 64n, 0, []) : {safe(t, w) == Safe.kings(_, _, B.expand(t), w) : Bool}
-  kings_exact(B.men(t), t, w)
+def danger_exact(+t: B.Board, +w: Bool, +s: U32) ->
+    {danger(B.men(t), w, s) == C.attacked(B.expand(t), 64n, w, s) : Bool}:
+  +all = B.men(t)
+  +b = B.expand(t)
+  %Safe.all_attacks(b, w, s) : {danger(all, w, s) == _ : Bool}
+  %B.scanned(t, 64n, 0, []) : {danger(all, w, s) == Safe.attacked(_, b, w, s) : Bool}
+  threats_exact(all, t, w, s, False{})

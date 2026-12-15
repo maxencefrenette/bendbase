@@ -2,6 +2,7 @@ import Base
 import ../laws/move_rules.bend as C
 import ./material_weight.bend as W
 import ./king_safety.bend as K
+import ./square_range.bend as Range
 import ./kvk_move.bend as Move
 
 # Each pawn contributes a positive distance that decreases on every advance.
@@ -65,14 +66,22 @@ def inserted(+b: C.Board, +s: U32, +i: Nat, +c: C.Cell) ->
   W.trans(after, Nat.add(old, after), Nat.add(cost(offset(i, s), c), travel(b, s)), W.allowance(old, after), write(b, s, i, c))
 
 # These finite checks certify the indices actually enumerated by legal_moves.
-# Each of the 64 squares supplies its coordinate and the four rank inequalities.
-def closer(+s: U32, +n: U32) -> Bool:
-  +r = C.rank(s)
+# Check the four distance inequalities once per rank, then show that the
+# enumerated squares have the expected index and a rank in this range.
+def nearer(+r: U32, +n: U32) -> Bool:
   +next = U32.add(r, n)
   Nat.is_lt(distance(True{}, next), distance(True{}, r)) && Nat.is_lt(distance(False{}, r), distance(False{}, next))
 
+def closer(s: U32, n: U32) -> Bool: nearer(C.rank(s), n)
+
+def forward_rank(+u: Unit, +r: U32) -> Bool: nearer(r, 1) && nearer(r, 2)
+
 def coordinate(+s: U32) -> Bool:
-  U32.is_eq(offset(U32.to_nat(s), 0), s) && (closer(s, 1) && closer(s, 2))
+  U32.is_eq(offset(U32.to_nat(s), 0), s) && U32.is_lt(C.rank(s), 8)
+
+def bounds(+s: U32, yes: {coordinate(s) == True{} : Bool}) -> {closer(s, 1) && closer(s, 2) == True{} : Bool}:
+  range = K.and_right(U32.is_eq(offset(U32.to_nat(s), 0), s), U32.is_lt(C.rank(s), 8), yes)
+  Range.at(~Unit, ~forward_rank, 8n, Unit{}, C.rank(s), {==}, range, {==})
 
 def squares(n: Nat) -> Bool:
   match n:
@@ -84,7 +93,7 @@ def all_squares() -> {squares(64n) == True{} : Bool}:
 
 def located(+s: U32, ok: {coordinate(s) == True{} : Bool}) -> {offset(U32.to_nat(s), 0) == s : U32}:
   +a = offset(U32.to_nat(s), 0)
-  Move.eq_u32(a, s, K.and_left(U32.is_eq(a, s), closer(s, 1) && closer(s, 2), ok))
+  Move.eq_u32(a, s, K.and_left(U32.is_eq(a, s), U32.is_lt(C.rank(s), 8), ok))
 
 def less(+a: Nat, +b: Nat, yes: {Nat.is_lt(a, b) == True{} : Bool}) -> W.Le(1n+a, b):
   match a b:
@@ -140,8 +149,8 @@ def forward(-A: Type, +start: Bool, +one: Bool, +home: Bool, +two: Bool, +clear:
 
 def pawn_step(+board: C.Board, +w: Bool, +ep: U32, +a: U32, +b: U32, src: {coordinate(a) == True{} : Bool}, dst: {coordinate(b) == True{} : Bool},
              yes: {C.pawn_step(board, w, ep, a, b) == True{} : Bool}) -> W.Le(1n+distance(w, C.rank(b)), distance(w, C.rank(a))):
-  +aa = K.and_right(U32.is_eq(offset(U32.to_nat(a), 0), a), closer(a, 1) && closer(a, 2), src)
-  +bb = K.and_right(U32.is_eq(offset(U32.to_nat(b), 0), b), closer(b, 1) && closer(b, 2), dst)
+  +aa = bounds(a, src)
+  +bb = bounds(b, dst)
   +straight = U32.is_eq(C.file(a), C.file(b))
   +empty = C.vacant(C.at(board, b))
   +takes = Bool.not(empty) || (U32.is_eq(b, ep) && U32.is_eq(C.rank(a), C.choose(w, 4, 3)) && C.owns(~C.is_pawn, Bool.not(w), C.at(board, C.beside(a, b))))

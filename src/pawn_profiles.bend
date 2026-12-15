@@ -1,4 +1,5 @@
 import Base
+import ./retrograde_links.bend as Links
 import ../laws/laws.bend as L
 import ./four_man_graph.bend as D
 import ./four_man_layers.bend as G
@@ -6,9 +7,11 @@ import ./four_man_value.bend as Four
 import ./graph_profiles.bend as Q
 import ./clock_profile.bend as P
 import ./profile_table.bend as Profile
-import ./retrograde.bend as R
-import ./rank_array.bend as Ranks
+import ./retrograde_masks.bend as R
+import ./array_audit.bend as Audit
+import ./array_image.bend as A
 import ./pawn_graph.bend as Board
+import ./pawn_index.bend as Index
 import ./pawn_layers.bend as S
 import ./pawn_convergence.bend as F
 import ./table_convergence.bend as Fix
@@ -18,56 +21,61 @@ import ./kvk_move.bend as Move
 
 # With one mobile officer a pawn plane fits in memory. Keep its move graph
 # for both the reverse traversal and the independent successor check.
-def link(+child: U32, parent: U32, w: R.Work) -> R.Work:
+def index(~location: @+k:U32 -> U32, g: G.Graph, w: R.Work) -> R.Work:
+  Links.index_graph(~location, ~(+c => +s => +p => q => v => R.link(~location, p, q, v)), g, False{}, False{}, 0, 1, w)
+
+def ordered(~location: @+k:U32 -> U32, g: G.Graph, +width: Nat) -> Array<U32>:
+  work = index(~location, g, R.allocate(Bool.pick(R.Fields, Nat.is_eq(width, 13n), R.Kings{}, R.First{}), width))
+  R.solve(~location, 1024n, 3, False{}, work)
+
+# The paired layout normalizes the pawn to white. Only the side
+# with its companion piece needs a second predecessor mask. A move
+# outside these fields is still stored explicitly by R.channel.
+def mobile(s: Index.Layout) -> Maybe<&2, Bool>:
+  match s:
+    case Index.WithPiece{pawn, _, owner, _}: Some{Bool.not(Bool.xor(pawn, owner))}
+    case _: None{}
+
+def fields(moving: Bool, owner: Maybe<&2, Bool>) -> R.Fields:
+  match owner:
+    case None{}: R.First{}
+    case Some{side}: Bool.pick(R.Fields, Bool.xor(moving, side), R.Kings{}, R.First{})
+
+def halves(g: G.Graph, +owner: Maybe<&2, Bool>) -> R.Work & R.Work:
+  Links.halves(~R.plane, ~(+c => +s => +p => q => v => R.link(~R.plane, p, q, v)), g, False{}, False{}, 18n,
+    fields(False{}, owner), fields(True{}, owner))
+
+def solve(g: G.Graph, +width: Nat, owner: Maybe<&2, Bool>) -> Array<U32>:
+  match width:
+    case 19n: R.paired(~R.plane, 1024n, False{}, halves(g, owner))
+    case n: ordered(~R.direct, g, n)
+
+# Files are already split across workers. Subdivide the largest planes
+# once more, with a separate read-only copy on each branch.
+def depth(w: Nat) -> Nat:
   match w:
-    case R.Work{p, c, a, q}: R.Work{R.link(p, child, parent), c, a, q}
+    case 19n: 1n
+    case _: 0n
 
-def edges(xs: D.Edges, +k: U32, +n: U32, win: Bool, work: R.Work) -> R.Work:
-  match xs:
-    case D.End{}: R.seed(k, n, win, work)
-    case D.Fixed{L.Loss{}, r}: edges(r, k, n, True{}, work)
-    case D.Fixed{L.Win{}, r}: edges(r, k, n, win, work)
-    case D.Fixed{L.Draw{}, r}: edges(r, k, U32.inc(n), win, work)
-    case D.Other{_, _, r}: edges(r, k, U32.inc(n), win, work)
-    case D.Wide{_, r}: edges(r, k, U32.inc(n), win, work)
-    case D.Indexed{a, r}: edges(r, k, U32.inc(n), win, link(a, k, work))
-    case D.TwoKeys{a, b, r}: edges(r, k, U32.add(n, 2), win, link(b, k, link(a, k, work)))
-    case D.ThreeKeys{a, b, c, r}: edges(r, k, U32.add(n, 3), win, link(c, k, link(b, k, link(a, k, work))))
-    case D.FourKeys{a, b, c, d, r}: edges(r, k, U32.add(n, 4), win, link(d, k, link(c, k, link(b, k, link(a, k, work)))))
+def inspect(+g: G.Graph, +w: Nat, +owner: Maybe<&2, Bool>) -> Audit.Report:
+  Audit.evaluate(w, depth(w), g, solve(g, w, owner))
 
-def index(g: G.Graph, +bit: U32, +k: U32, w: R.Work) -> R.Work:
+def proposal(+g: G.Graph, +w: Nat, +owner: Maybe<&2, Bool>) -> Audit.Report:
   match g:
-    case G.Outside{}: w
-    case G.Vertex{False{}, False{}, _}: w
-    case G.Vertex{False{}, True{}, _}: R.label(k, 2, w)
-    case G.Vertex{True{}, _, xs}: edges(xs, k, 0, False{}, w)
-    case G.Partition{l, r}:
-      +next = U32.shl(bit)
-      index(r, next, U32.or(k, bit), index(l, next, k, w))
+    case G.Outside{}: Audit.Audited{True{}, Q.Rank{P.Drawn{}}}
+    case G.Vertex{_, _, _}: inspect(g, w, owner)
+    case G.Partition{_, _}: inspect(g, w, owner)
 
-def freeze(g: G.Graph, +bit: U32, +k: U32, a: Array<U32>) -> Array<U32> & Q.Ranks:
+def check(all: Q.Ranks, g: G.Graph, t: Q.Ranks) -> Bool: Audit.reference(all, g, t)
+
+def inspected(+g: G.Graph, +w: Nat, +owner: Maybe<&2, Bool>) -> Audit.Correct(g, inspect(g, w, owner)):
+  Audit.correct(w, depth(w), g, solve(g, w, owner), A.image(solve(g, w, owner)))
+
+def proposed(+g: G.Graph, +w: Nat, +owner: Maybe<&2, Bool>) -> Audit.Correct(g, proposal(g, w, owner)):
   match g:
-    case G.Outside{}: (a, Q.Rank{P.Drawn{}})
-    case G.Vertex{_, _, _}: Ranks.rank(Array.get(U32, a, k))
-    case G.Partition{l, r}:
-      +next = U32.shl(bit)
-      Ranks.then_right(freeze(l, next, k, a), b => left => Ranks.joined(left, freeze(r, next, U32.or(k, bit), b)))
-
-def collect(+g: G.Graph, width: Nat) -> Q.Ranks:
-  Ranks.finish(freeze(g, 1, 0, R.solve(1024n, 3, index(g, 1, 0, R.start(width)))))
-
-def proposal(+g: G.Graph, width: Nat) -> Q.Ranks:
-  match g:
-    case G.Outside{}: Q.Rank{P.Drawn{}}
-    case G.Vertex{_, _, _}: collect(g, width)
-    case G.Partition{_, _}: collect(g, width)
-
-def check(+all: Q.Ranks, g: G.Graph, +t: Q.Ranks) -> Bool:
-  match g:
-    case G.Partition{l, r}:
-      a b = check(all, l, Q.child(False{}, t)) check(all, r, Q.child(True{}, t))
-      a && b
-    case leaf: Q.check(all, leaf, t)
+    case G.Outside{}: {==}
+    case G.Vertex{_, _, _}: inspected(g, w, owner)
+    case G.Partition{_, _}: inspected(g, w, owner)
 
 def indexed(+xs: D.Edges, yes: {Q.supported(xs) == True{} : Bool}) -> {Fix.indexed(xs) == True{} : Bool}:
   match xs:
@@ -93,11 +101,12 @@ def step(+n: Nat, +h: Nat, +all: Q.Ranks, +g: G.Graph, +t: Q.Ranks, +below: {Nat
     case G.Vertex{+live, +mate, +xs} Q.Rank{+p}:
       +prev = Q.project(n, all)
       +ys = Q.supported(xs)
-      yes = K.and_left(ys, Profile.equal(p, Q.result(all, live, mate, xs)), ok)
+      yes = K.and_left(ys, Profile.equal(p, Q.result(all, live, mate, xs)), Q.checked_score(all, live, mate, xs, p, ok))
       Equal.trans(T.Table, S.sweep(h, prev, g), G.sweep(1n+n, h, prev, g), Q.project(1n+n, t),
         Equal.cong(L.WDL, T.Table, v => T.Uniform{v}, S.node(h, prev, live, mate, xs), G.node(1n+n, h, prev, live, mate, xs), node(n, h, prev, live, mate, xs, yes)),
         Q.checked_node(n, h, all, g, t, below, ok))
     case G.Vertex{_, _, _} Q.Branch{_, _}: Empty.absurd({S.sweep(h, Q.project(n, all), g) == Q.project(1n+n, t) : T.Table}, Move.absurd_bool(ok))
+    case G.Vertex{_, _, _} Q.Quad{_, _, _, _}: Empty.absurd({S.sweep(h, Q.project(n, all), g) == Q.project(1n+n, t) : T.Table}, Move.absurd_bool(ok))
     case G.Partition{+l, +r} _:
       +a = Q.child(False{}, t)
       +b = Q.child(True{}, t)
@@ -134,8 +143,8 @@ def chosen(+ok: Bool, +n: Nat, +h: Nat, +g: G.Graph, +t: Q.Ranks, +eq: {check(t,
 def build(use: Bool, width: Nat, +n: Nat, +h: Nat, +g: G.Graph) -> T.Table:
   match use:
     case True{}:
-      +t = proposal(g, width)
-      choose(check(t, g, t) && S.horizon(n, h), n, h, g, t)
+      +r = proposal(g, width, None{})
+      choose(Audit.passed(r) && S.horizon(n, h), n, h, g, Audit.ranks(r))
     case False{}: F.layers(n, h, g)
 
 def layers(+width: Nat, n: Nat, h: Nat, g: G.Graph) -> T.Table:
@@ -144,8 +153,10 @@ def layers(+width: Nat, n: Nat, h: Nat, g: G.Graph) -> T.Table:
 def built(+use: Bool, +width: Nat, +n: Nat, +h: Nat, +g: G.Graph) -> {build(use, width, n, h, g) == S.layers(n, h, g) : T.Table}:
   match use:
     case True{}:
-      +t = proposal(g, width)
-      chosen(check(t, g, t) && S.horizon(n, h), n, h, g, t, {==})
+      +r = proposal(g, width, None{})
+      +t = Audit.ranks(r)
+      chosen(Audit.passed(r) && S.horizon(n, h), n, h, g, t,
+        Equal.cong(Bool, Bool, ok => ok && S.horizon(n, h), check(t, g, t), Audit.passed(r), proposed(g, width, None{})))
     case False{}: F.equivalent(n, h, g)
 
 def equivalent(+width: Nat, +n: Nat, +h: Nat, +g: G.Graph) -> {layers(width, n, h, g) == S.layers(n, h, g) : T.Table}:
