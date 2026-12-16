@@ -1,6 +1,6 @@
 import Base
+import ./wave_pair_table.bend as Wave
 import ./officer_atlas.bend as Atlas
-import ./queue_image.bend as Image
 import ./table_address.bend as Addr
 import ../laws/material.bend as Material
 import ./material_class.bend as M
@@ -10,10 +10,6 @@ import ./four_man_material.bend as A
 import ./four_man_index.bend as I
 import ./four_man_graph.bend as D
 import ./four_man_solver.bend as B
-import ./four_man_queue.bend as Queue
-import ./symmetric_profiles.bend as Sym
-import ./graph_profiles.bend as Q
-import ./king_safety.bend as K
 import ./four_man_value.bend as F
 import ./three_man_index.bend as Three
 import ./sparse_safety.bend as Safety
@@ -28,30 +24,21 @@ type Tables is Data:
 type Side is Data:
   Side{owner: Bool, table: T.Table}
 
-def separate(+width: Nat, +pair: A.Pairing, +cache: Lower.Cache) -> Tables:
-  w = B.generate(width, pair, True{}, cache)
-  Both{w, B.generate(width, pair, False{}, cache)}
+# The ordinary convergence proof also handles small widths or a rejected
+# profile. Keep this fallback outside each parallel worker.
+def fallback(+w: Nat, +p: A.Pairing, +c: Lower.Cache, single: Bool) -> Tables:
+  match single:
+    case True{}: WhiteFirst{B.slow(w,p,True{},c)}
+    case False{}: Both{B.slow(w,p,True{},c),B.slow(w,p,False{},c)}
 
-def share(ok: Bool, +width: Nat, pair: A.Pairing, cache: Lower.Cache, ranks: Q.Ranks) -> Tables:
-  match ok:
-    case True{}: Shared{B.freeze(width, ranks)}
-    case False{}: separate(width, pair, cache)
+def compact(checks: Atlas.Checks, w: Nat, p: A.Pairing, c: Lower.Cache, single: Bool, r: Maybe<&2,T.Table>) -> Tables:
+  match single r:
+    case +one None{}: fallback(w,p,c,one)
+    case True{} Some{t}: WhiteFirst{t}
+    case False{} Some{t}: Shared{t}
 
-def orientations(plain: Bool, mirror: Bool, full: Bool, +width: Nat, +pair: A.Pairing, +cache: Lower.Cache) -> Tables:
-  match full:
-    case False{}: separate(width, pair, cache)
-    case True{}:
-      +g = Queue.graph(width, pair, True{}, cache)
-      +t = Queue.proposal(width, pair, True{}, g)
-      white black = Sym.certify(plain, Sym.squares(width), width, pair, True{}, cache, t, g) B.reflected(mirror, width, pair, cache, t)
-      share(white && black, width, pair, cache, t)
-
-def batch(+checks: Atlas.Checks, +width: Nat, +pair: A.Pairing, +cache: Lower.Cache, symmetric: Bool) -> Tables:
-  match symmetric:
-    case True{}: WhiteFirst{B.build(Atlas.use(checks, False{}, I.ordered_pair(pair)), I.full_width(width), width, pair, True{}, cache)}
-    case False{}:
-      +sort = I.ordered_pair(pair)
-      orientations(Atlas.use(checks, False{}, sort), Atlas.use(checks, True{}, sort), I.full_width(width), width, pair, cache)
+def batch(+checks: Atlas.Checks, +w: Nat, +p: A.Pairing, +c: Lower.Cache, +single: Bool) -> Tables:
+  compact(checks,w,p,c,single,Wave.generate(checks,single,w,p,c))
 
 def build(width: Nat, pair: A.Pairing, cache: Lower.Cache, symmetric: Bool) -> Tables:
   batch(Atlas.Local{}, width, pair, cache, symmetric)
@@ -65,43 +52,24 @@ def Good(+width: Nat, +pair: A.Pairing, tables: Tables) -> Data:
     case Shared{+t}: Sigma<&2, &2, D.Valid(D.Layout{pair, True{}, width}, 100n, 0n, t), _ => D.Valid(D.Layout{pair, False{}, width}, 100n, 0n, t)>
     case Both{w, b}: Sigma<&2, &2, D.Valid(D.Layout{pair, True{}, width}, 100n, 0n, w), _ => D.Valid(D.Layout{pair, False{}, width}, 100n, 0n, b)>
 
-def separate_good(+width: Nat, +pair: A.Pairing, +cache: Lower.Cache, +good: Lower.Good(cache)) -> Good(width, pair, separate(width, pair, cache)):
-  (B.generated(width, pair, True{}, cache, good), B.generated(width, pair, False{}, cache, good))
+def fallback_good(+w: Nat, +p: A.Pairing, +c: Lower.Cache, +single: Bool, +base: Lower.Good(c)) -> Good(w,p,fallback(w,p,c,single)):
+  match single:
+    case True{}: B.slow_good(w,p,True{},c,base)
+    case False{}: (B.slow_good(w,p,True{},c,base),B.slow_good(w,p,False{},c,base))
 
-def shared(+mirror: Bool, +ok: Bool, +w: Nat, +p: A.Pairing, +c: Lower.Cache, +t: Q.Ranks, +good: Lower.Good(c),
-    valid: Atlas.Valid(mirror, Atlas.group(True{}, I.ordered_pair(p), w)),
-    +eq: {B.accepts(w, p, True{}, c, t) && B.reflected(mirror, w, p, c, t) == ok : Bool}) -> Good(w, p, share(ok, w, p, c, t)):
-  match ok:
-    case False{}: separate_good(w, p, c, good)
-    case True{}:
-      +a = B.accepts(w, p, True{}, c, t)
-      +b = B.reflected(mirror, w, p, c, t)
-      (B.accepted(w, p, True{}, c, t, K.and_left(a, b, eq), good), B.reflection_good(mirror, w, p, c, t, K.and_left(a, b, eq), K.and_right(a, b, eq), valid, good))
+def compacted(+checks: Atlas.Checks, +w: Nat, +p: A.Pairing, +c: Lower.Cache, +single: Bool, +r: Maybe<&2,T.Table>,
+    base: Lower.Good(c), valid: Atlas.Good(w,checks), yes: Wave.Good(single,w,p,r)) ->
+    Good(w,p,compact(checks,w,p,c,single,r)):
+  match single r:
+    case +one None{}: fallback_good(w,p,c,one,base)
+    case True{} Some{_}:
+      (first,_) = yes
+      first
+    case False{} Some{_}: yes
 
-def orientations_good(+plain: Bool, +mirror: Bool, +full: Bool, +w: Nat, +p: A.Pairing, +c: Lower.Cache, +good: Lower.Good(c),
-    a_ok: Atlas.Valid(plain, Atlas.group(False{}, I.ordered_pair(p), w)),
-    b_ok: Atlas.Valid(mirror, Atlas.group(True{}, I.ordered_pair(p), w))) -> Good(w, p, orientations(plain, mirror, full, w, p, c)):
-  match full:
-    case False{}: separate_good(w, p, c, good)
-    case True{}:
-      +g = Queue.graph(w, p, True{}, c)
-      +t = Queue.proposal(w, p, True{}, g)
-      +a = Sym.certify(plain, Sym.squares(w), w, p, True{}, c, t, g)
-      +b = B.reflected(mirror, w, p, c, t)
-      shared(mirror, a && b, w, p, c, t, good, b_ok,
-        Equal.cong(Bool, Bool, x => x && b, B.accepts(w, p, True{}, c, t), a, Sym.certified(plain, Sym.squares(w), w, p, True{}, c, t, Image.proposed(w, p, True{}, g), Atlas.enabled(plain), a_ok)))
-
-def batch_good(+checks: Atlas.Checks, +width: Nat, +pair: A.Pairing, +cache: Lower.Cache, +symmetric: Bool, +good: Lower.Good(cache), +ok: Atlas.Good(width, checks)) ->
-    Good(width, pair, batch(checks, width, pair, cache, symmetric)):
-  match symmetric:
-    case True{}:
-      +sort = I.ordered_pair(pair)
-      +e = Atlas.use(checks, False{}, sort)
-      B.built(e, I.full_width(width), width, pair, True{}, cache, good, Atlas.enabled(e), Atlas.selected(width, checks, False{}, sort, ok))
-    case False{}:
-      +sort = I.ordered_pair(pair)
-      orientations_good(Atlas.use(checks, False{}, sort), Atlas.use(checks, True{}, sort), I.full_width(width), width, pair, cache, good,
-        Atlas.selected(width, checks, False{}, sort, ok), Atlas.selected(width, checks, True{}, sort, ok))
+def batch_good(+checks: Atlas.Checks, +w: Nat, +p: A.Pairing, +c: Lower.Cache, +single: Bool, +base: Lower.Good(c), +valid: Atlas.Good(w,checks)) ->
+    Good(w,p,batch(checks,w,p,c,single)):
+  compacted(checks,w,p,c,single,Wave.generate(checks,single,w,p,c),base,valid,Wave.generated(checks,single,w,p,c,base,valid))
 
 def built(+width: Nat, +pair: A.Pairing, +cache: Lower.Cache, +symmetric: Bool, +good: Lower.Good(cache)) ->
     Good(width, pair, build(width, pair, cache, symmetric)):

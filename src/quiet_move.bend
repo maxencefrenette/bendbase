@@ -7,9 +7,51 @@ import ./move_exact.bend as E
 import ./three_man_moves_fast.bend as F
 import ./sparse_moves.bend as P
 
-# No capture or pawn move, and no two-file displacement (castling).
-# In this subset the entire board effect is a single relocation.
-def two(a: U32, b: U32) -> Bool: U32.is_eq(C.delta(C.file(a), C.file(b)), 2)
+# Only a king on e1 or e8 can move two files and carry a rook with it.
+def home(+a: U32) -> Bool: U32.is_eq(a, 4) || U32.is_eq(a, 60)
+
+def wide(a: U32, b: U32) -> Bool: U32.is_eq(C.delta(C.file(a), C.file(b)), 2)
+
+def two(+a: U32, b: U32) -> Bool: home(a) && wide(a, b)
+
+def away(+a: U32, +w: Bool, no: {home(a) == False{} : Bool}) ->
+    {U32.is_eq(a, C.choose(w, 4, 60)) == False{} : Bool}:
+  match w:
+    case True{}: K.or_left(U32.is_eq(a, 4), U32.is_eq(a, 60), no)
+    case False{}: K.or_right(U32.is_eq(a, 4), U32.is_eq(a, 60), no)
+
+def no_castle(+t: C.Board, +r: U32, +w: Bool, +a: U32, +b: U32, no: {home(a) == False{} : Bool}) ->
+    {C.castle(t, r, w, a, b) == False{} : Bool}:
+  +s = C.castle_rook(a, b)
+  %Equal.sym(Bool, U32.is_eq(a, C.choose(w, 4, 60)), False{}, away(a, w, no)) :
+    {_ && U32.is_eq(C.rank(a), C.rank(b)) && wide(a, b) && C.has_right(r, s) &&
+     C.owns(~C.is_rook, w, C.at(t, s)) && C.clear(t, 0, a, s) &&
+     Bool.not(C.attacked(t, 64n, Bool.not(w), a)) &&
+     Bool.not(C.attacked(t, 64n, Bool.not(w), ((a + b) / 2 : U32))) == False{} : Bool}
+  {==}
+
+def step(+t: C.Board, +r: U32, +w: Bool, +a: U32, +b: U32, +on: Bool,
+    path: {K.attacks(a, b) || C.castle(t, r, w, a, b) == True{} : Bool},
+    eq: {home(a) == on : Bool}, short: {on && wide(a, b) == False{} : Bool}) ->
+    {wide(a, b) == False{} : Bool}:
+  match on:
+    case True{}: short
+    case False{}:
+      one = M.only_step(K.attacks(a, b), C.castle(t, r, w, a, b), path, no_castle(t, r, w, a, b, eq))
+      M.step_file(C.delta(C.file(a), C.file(b)), C.delta(C.rank(a), C.rank(b)), one)
+
+def single(+t: C.Board, +r: U32, +w: Bool, +ep: U32, +a: U32, +b: U32, +z: U32, +k: C.KindOfMan,
+    geo: {C.geometry(t, r, w, ep, a, b, z, k) == True{} : Bool}, short: {two(a, b) == False{} : Bool}) ->
+    {C.is_king(k) && wide(a, b) == False{} : Bool}:
+  match k:
+    case C.King{}:
+      path = K.and_right(U32.is_eq(z, 0), K.attacks(a, b) || C.castle(t, r, w, a, b), geo)
+      step(t, r, w, a, b, home(a), path, {==}, short)
+    case C.Queen{}: {==}
+    case C.Rook{}: {==}
+    case C.Bishop{}: {==}
+    case C.Knight{}: {==}
+    case C.Pawn{}: {==}
 
 def relocate(+t: C.Board, +a: U32, b: U32) -> C.Board:
   C.put(C.put(t, a, C.Vacant{}), b, C.at(t, a))
@@ -45,13 +87,11 @@ def empty(+x: Bool, eq: {Bool.not(x) == False{} : Bool}) -> {x == True{} : Bool}
 
 def moved(+t: C.Board, +a: U32, +b: U32, +w: Bool, +k: C.KindOfMan,
     at: {C.at(t, a) == C.Man{w, k} : C.Cell}, np: {C.is_pawn(k) == False{} : Bool},
-    short: {two(a, b) == False{} : Bool}) ->
+    short: {C.is_king(k) && wide(a, b) == False{} : Bool}) ->
     {C.after_piece(t, w, k, a, b, 0) == relocate(t, a, b) : C.Board}:
   +placed = C.put(C.put(t, a, C.Vacant{}), b, C.Man{w, k})
   +ep = C.is_pawn(k) && U32.is_ne(C.file(a), C.file(b)) && C.vacant(C.at(t, b))
-  %Equal.sym(Bool, two(a, b), False{}, short) :
-    {C.special_squares(placed, w, a, b, C.is_king(k) && _, ep) == relocate(t, a, b) : C.Board}
-  %Equal.sym(Bool, C.is_king(k) && False{}, False{}, M.and_false(C.is_king(k))) :
+  %Equal.sym(Bool, C.is_king(k) && wide(a, b), False{}, short) :
     {C.special_squares(placed, w, a, b, _, ep) == relocate(t, a, b) : C.Board}
   %Equal.sym(Bool, C.is_pawn(k), False{}, np) :
     {C.special_squares(placed, w, a, b, False{}, _ && U32.is_ne(C.file(a), C.file(b)) && C.vacant(C.at(t, b))) == relocate(t, a, b) : C.Board}
@@ -60,6 +100,7 @@ def moved(+t: C.Board, +a: U32, +b: U32, +w: Bool, +k: C.KindOfMan,
 
 def facts(+t: C.Board, +a: U32, +b: U32, +w: Bool, +k: C.KindOfMan,
     +z: U32, +plain: Bool, +zero: Bool, +wide: Bool, eq: {U32.is_eq(z, 0) == plain : Bool}, at: {C.at(t, a) == C.Man{w, k} : C.Cell},
+    +r: U32, +ep: U32, geo: {C.geometry(t, r, w, ep, a, b, z, k) == True{} : Bool},
     +clock: {C.is_pawn(k) || Bool.not(C.vacant(C.at(t, b))) == zero : Bool}, width: {two(a, b) == wide : Bool}) ->
     Effect(t, a, b, C.after_piece(t, w, k, a, b, z), plain, zero, wide):
   match plain zero wide:
@@ -68,7 +109,7 @@ def facts(+t: C.Board, +a: U32, +b: U32, +w: Bool, +k: C.KindOfMan,
       +dest = C.vacant(C.at(t, b))
       %Equal.sym(U32, z, 0, M.eq_u32(z, 0, eq)) : Ordinary(t, a, b, C.after_piece(t, w, k, a, b, _))
       (empty(dest, K.or_right(pawn, Bool.not(dest), clock)),
-        moved(t, a, b, w, k, at, K.or_left(pawn, Bool.not(dest), clock), width))
+        moved(t, a, b, w, k, at, K.or_left(pawn, Bool.not(dest), clock), single(t, r, w, ep, a, b, z, k, geo, width)))
     case True{} False{} True{}: Unit{}
     case True{} True{} _: Unit{}
     case False{} _ _: Unit{}
@@ -89,7 +130,7 @@ def accepted(+t: C.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +a: U32, +b: U32
       +piece = Equal.trans(C.Cell, C.at(t, a), C.Man{color, k}, C.Man{w, k}, at,
         Equal.cong(Bool, C.Cell, u => C.Man{u, k}, color, w, Equal.sym(Bool, w, color, owner)))
       +zero = C.is_pawn(k) || Bool.not(C.vacant(C.at(t, b)))
-      (facts(t, a, b, w, k, z, U32.is_eq(z, 0), zero, two(a, b), {==}, piece, {==}, {==}), Unit{})
+      (facts(t, a, b, w, k, z, U32.is_eq(z, 0), zero, two(a, b), {==}, piece, r, ep, K.and_right(side && target, geo, first), {==}, {==}), Unit{})
 
 def candidate(+t: C.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +z: U32,
     +cell: C.Cell, at: {C.at(t, a) == cell : C.Cell}) ->

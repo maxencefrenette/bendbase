@@ -11,6 +11,13 @@ type Piece is Data:
   Bishop{}
   Knight{}
 
+def number(t: Piece) -> U32:
+  match t:
+    case Knight{}: 1
+    case Bishop{}: 2
+    case Rook{}: 3
+    case Queen{}: 4
+
 type Pairing is Data:
   Together{first: Piece, second: Piece}
   Apart{first: Piece, second: Piece}

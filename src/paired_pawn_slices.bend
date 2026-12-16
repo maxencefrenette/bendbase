@@ -1,9 +1,6 @@
 import Base
+import ./ep_sweep.bend as Local
 import ./move_targets.bend as Targets
-import ./pawn_layers.bend as Layers
-import ./four_man_layers.bend as G
-import ./profile_projection.bend as Project
-import ./array_audit.bend as Audit
 import ./color_reflection.bend as Reflect
 import ./table_address.bend as A
 import ./table_layout.bend as I
@@ -12,13 +9,10 @@ import ./pawn_cache.bend as B
 import ./pawn_index.bend as Index
 import ./pawn_reflection.bend as R
 import ./pawn_atlas.bend as Atlas
-import ./pawn_castling.bend as Castle
 import ./en_passant.bend as EP
 import ./board_symmetry.bend as S
 import ./three_man_index.bend as Three
 import ./five_man_layers.bend as Stream
-import ./pawn_profiles.bend as P
-import ./graph_profiles.bend as Q
 import ./wdl_trie.bend as T
 import ./packed_wdl.bend as Pack
 import ./table_convergence.bend as Fix
@@ -66,24 +60,27 @@ def ep_good(+same: Bool, +w: Nat, +l: I.Layout, +r: I.Layout, +ep: U32, +other: 
       stored(w, l, r, ep, other, a, book, left, valid, good)
 
 def sweep(+w: Nat, s: I.Layout, ep: U32, cache: B.Stock, next: T.Table) -> T.Table:
-  Stream.sweep(w, A.one(), A.zero(), w, s, ep, cache, 0n, next)
+  Local.walk(w, A.one(), A.zero(), w, s, ep, cache, next)
 
 def swept(+w: Nat, +s: I.Layout, +ep: U32, +cache: B.Stock, +next: T.Table, one: B.Valid(w, s, 64, 1n, next), sound: B.Sound(cache)) ->
     B.Valid(w, s, ep, 0n, sweep(w, s, ep, cache, next)):
+  %Equal.sym(T.Table,sweep(w,s,ep,cache,next),Stream.sweep(w,A.one(),A.zero(),w,s,ep,cache,0n,next),
+    Local.walked(w,A.one(),A.zero(),w,s,ep,cache,next)) : B.Valid(w,s,ep,0n,_)
   Stream.swept(w, A.one(), A.zero(), w, s, ep, cache, 0n, next, {==}, one, sound)
 
-def entry(reuse: Bool, +w: Nat, +l: I.Layout, +r: I.Layout, +ep: U32, +other: U32, +cache: B.Stock, t: Q.Ranks, base: T.Table, book: B.Book) -> B.Book:
+def entry(reuse: Bool, +w: Nat, +l: I.Layout, +r: I.Layout, +ep: U32, +other: U32, +cache: B.Stock, t: T.Table, base: T.Table, book: B.Book) -> B.Book:
   match reuse:
     case True{}: record(w, l, r, ep, other, base, book)
     case False{}:
-      +next = Q.project(99n, t)
-      +a +b = sweep(w, l, ep, cache, next) sweep(w, r, other, cache, next)
+      +next = t
+      +a = sweep(w, l, ep, cache, next)
+      +b = sweep(w, r, other, cache, next)
       checked_ep(Fix.same(a, b), w, l, r, ep, other, a, b, book)
 
-def entry_good(+reuse: Bool, +w: Nat, +l: I.Layout, +r: I.Layout, +ep: U32, +other: U32, +cache: B.Stock, +t: Q.Ranks, +base: T.Table, +book: B.Book,
+def entry_good(+reuse: Bool, +w: Nat, +l: I.Layout, +r: I.Layout, +ep: U32, +other: U32, +cache: B.Stock, +t: T.Table, +base: T.Table, +book: B.Book,
                +eq: {EP.share(l, ep) && EP.share(r, other) == reuse : Bool},
                left: B.Valid(w, l, 64, 0n, base), right: B.Valid(w, r, 64, 0n, base),
-               one: B.Valid(w, l, 64, 1n, Q.project(99n, t)), two: B.Valid(w, r, 64, 1n, Q.project(99n, t)),
+               one: B.Valid(w, l, 64, 1n, t), two: B.Valid(w, r, 64, 1n, t),
                +sound: B.Sound(cache), good: B.Good(book)) ->
     B.Good(entry(reuse, w, l, r, ep, other, cache, t, base, book)):
   match reuse:
@@ -93,12 +90,12 @@ def entry_good(+reuse: Bool, +w: Nat, +l: I.Layout, +r: I.Layout, +ep: U32, +oth
       recorded(w, l, r, ep, other, base, book, EP.valid(w, l, ep, base, K.and_left(a, b, eq), left),
         EP.valid(w, r, other, base, K.and_right(a, b, eq), right), good)
     case False{}:
-      +next = Q.project(99n, t)
+      +next = t
       +a = sweep(w, l, ep, cache, next)
       +b = sweep(w, r, other, cache, next)
       ep_good(Fix.same(a, b), w, l, r, ep, other, a, b, book, {==}, swept(w, l, ep, cache, next, one, sound), swept(w, r, other, cache, next, two, sound), good)
 
-def targets(xs: List<&2, U32>, +w: Nat, +l: I.Layout, +r: I.Layout, +cache: B.Stock, +t: Q.Ranks, +base: T.Table, book: B.Book) -> B.Book:
+def targets(xs: List<&2, U32>, +w: Nat, +l: I.Layout, +r: I.Layout, +cache: B.Stock, +t: T.Table, +base: T.Table, book: B.Book) -> B.Book:
   match xs:
     case Nil{}: book
     case +ep <> rest:
@@ -106,9 +103,9 @@ def targets(xs: List<&2, U32>, +w: Nat, +l: I.Layout, +r: I.Layout, +cache: B.St
       reuse = EP.share(l, ep) && EP.share(r, other)
       targets(rest, w, l, r, cache, t, base, entry(reuse, w, l, r, ep, other, cache, t, base, book))
 
-def targets_good(+xs: List<&2, U32>, +w: Nat, +l: I.Layout, +r: I.Layout, +cache: B.Stock, +t: Q.Ranks, +base: T.Table, +book: B.Book,
+def targets_good(+xs: List<&2, U32>, +w: Nat, +l: I.Layout, +r: I.Layout, +cache: B.Stock, +t: T.Table, +base: T.Table, +book: B.Book,
                  +left: B.Valid(w, l, 64, 0n, base), +right: B.Valid(w, r, 64, 0n, base),
-                 +one: B.Valid(w, l, 64, 1n, Q.project(99n, t)), +two: B.Valid(w, r, 64, 1n, Q.project(99n, t)),
+                 +one: B.Valid(w, l, 64, 1n, t), +two: B.Valid(w, r, 64, 1n, t),
                  +sound: B.Sound(cache), good: B.Good(book)) ->
     B.Good(targets(xs, w, l, r, cache, t, base, book)):
   match xs:
@@ -119,43 +116,6 @@ def targets_good(+xs: List<&2, U32>, +w: Nat, +l: I.Layout, +r: I.Layout, +cache
       ok = entry_good(reuse, w, l, r, ep, other, cache, t, base, book, {==}, left, right, one, two, sound, good)
       targets_good(rest, w, l, r, cache, t, base, entry(reuse, w, l, r, ep, other, cache, t, base, book), left, right, one, two, sound, ok)
 
-def save(+w: Nat, +l: I.Layout, +r: I.Layout, cache: B.Stock, book: B.Book, +t: Q.Ranks, +base: T.Table) -> B.Book:
-  targets(I.ep_targets(l), w, l, r, cache, t, base, record(w, l, r, 64, 64, base, book))
-
-def saved(+w: Nat, +l: I.Layout, +r: I.Layout, +cache: B.Stock, +book: B.Book, +t: Q.Ranks,
-          left: B.Valid(w, l, 64, 0n, Q.project(100n, t)), right: B.Valid(w, r, 64, 0n, Q.project(100n, t)),
-          one: B.Valid(w, l, 64, 1n, Q.project(99n, t)), two: B.Valid(w, r, 64, 1n, Q.project(99n, t)),
-          sound: B.Sound(cache), good: B.Good(book)) -> B.Good(save(w, l, r, cache, book, t, Project.project(w, t))):
-  +base = Project.project(w, t)
-  +a = Project.valid(B.slot(l, 64, 0n), w, A.one(), A.zero(), t, left)
-  +b = Project.valid(B.slot(r, 64, 0n), w, A.one(), A.zero(), t, right)
-  targets_good(I.ep_targets(l), w, l, r, cache, t, base, record(w, l, r, 64, 64, base, book), a, b, one, two, sound, recorded(w, l, r, 64, 64, base, book, a, b, good))
-
-def finish(ok: Bool, +w: Nat, +l: I.Layout, +r: I.Layout, +cache: B.Stock, book: B.Book, +t: Q.Ranks, +base: T.Table) -> B.Book:
-  match ok:
-    case True{}: save(w, l, r, cache, book, t, base)
-    case False{}: Slice.generate(w, r, cache, Slice.generate(w, l, cache, book))
-
-def finished(+ok: Bool, +w: Nat, +p: R.Reflection, +cache: B.Stock, +book: B.Book, +t: Q.Ranks, +cert: R.Certified(p),
-    +eq: {P.check(t, R.graph(w, R.source(p), cache), t) && R.check(p, w, cache, t) == ok : Bool}, +sound: B.Sound(cache), good: B.Good(book)) ->
-    B.Good(finish(ok, w, R.source(p), R.target(p), cache, book, t, Project.project(w, t))):
-  match ok:
-    case False{}:
-      +l = R.source(p)
-      +r = R.target(p)
-      Slice.generated(w, r, cache, Slice.generate(w, l, cache, book), sound, Slice.generated(w, l, cache, book, sound, good))
-    case True{}:
-      +l = R.source(p)
-      +r = R.target(p)
-      +a = P.check(t, R.graph(w, l, cache), t)
-      +b = R.check(p, w, cache, t)
-      +left = K.and_left(a, b, eq)
-      +right = K.and_right(a, b, eq)
-      saved(w, l, r, cache, book, t,
-        R.original(100n, 0n, w, l, cache, t, {==}, left, sound),
-        R.valid(100n, 0n, p, w, cache, t, t, cert, R.shared(p, w, t), {==}, left, right, sound),
-        R.original(99n, 1n, w, l, cache, t, {==}, left, sound), R.valid(99n, 1n, p, w, cache, t, t, cert, R.shared(p, w, t), {==}, left, right, sound), sound, good)
-
 def pair(c: Bool, s: Index.Layout, other: Index.Layout) -> R.Reflection:
   R.Reflection{2, True{}, c, s, other}
 
@@ -165,115 +125,40 @@ def Files() -> Data:
 def Maps() -> Data:
   Sigma<&2, &2, Atlas.Certified(2, True{}), _ => Files()>
 
-# The two additional copies use a file flip, with and without color
-# reversal. Check both against the original, so reuse cannot form a cycle.
-def across(+a: R.Reflection, +b: R.Reflection, root: Bool, +w: Nat, +cache: B.Stock, book: B.Book, +y: Q.Ranks, base: T.Table) -> B.Book:
-  l r = R.check(a, w, cache, y) R.check(b, w, cache, y)
-  finish(root && (l && r), w, R.target(a), R.target(b), cache, book, y, base)
+# The general solver remains available for partial tables or a rejected
+# certificate. Each physical placement gets its own ordinary and EP pages.
+def fallback(+w: Nat, p: Index.Layout, q: Index.Layout, +c: Bool, +stock: B.Stock, b: B.Book) -> B.Book:
+  +l = {I.Layout{c,I.FixedPawns{p}} : I.Layout}
+  +r = {I.Layout{c,I.FixedPawns{q}} : I.Layout}
+  a d = Slice.generate(w,l,stock,B.Empty{}) Slice.generate(w,r,stock,B.Empty{})
+  B.union(a,B.union(d,b))
 
-def copied(+ok: Bool, +a: R.Reflection, +b: R.Reflection, +w: Nat, +cache: B.Stock, +book: B.Book, +x: Q.Ranks, +y: Q.Ranks,
-           +ac: R.Certified(a), +bc: R.Certified(b), +ax: R.Shared(a, w, x, y), +bx: R.Shared(b, w, x, y), +same: {R.source(a) == R.source(b) : I.Layout},
-           +eq: {P.check(x, R.graph(w, R.source(a), cache), x) && (R.check(a, w, cache, y) && R.check(b, w, cache, y)) == ok : Bool},
-           +sound: B.Sound(cache), good: B.Good(book)) ->
-    B.Good(finish(ok, w, R.target(a), R.target(b), cache, book, y, Project.project(w, y))):
-  match ok:
-    case False{}:
-      +l = R.target(a)
-      +r = R.target(b)
-      Slice.generated(w, r, cache, Slice.generate(w, l, cache, book), sound, Slice.generated(w, l, cache, book, sound, good))
-    case True{}:
-      +l = R.target(a)
-      +r = R.target(b)
-      +base = P.check(x, R.graph(w, R.source(a), cache), x)
-      +m = R.check(a, w, cache, y)
-      +n = R.check(b, w, cache, y)
-      +first = K.and_left(base, m && n, eq)
-      +other = Equal.trans(Bool, P.check(x, R.graph(w, R.source(b), cache), x), base, True{},
-        Equal.cong(I.Layout, Bool, u => P.check(x, R.graph(w, u, cache), x), R.source(b), R.source(a), Equal.sym(I.Layout, R.source(a), R.source(b), same)), first)
-      +copies = K.and_right(base, m && n, eq)
-      +left = K.and_left(m, n, copies)
-      +right = K.and_right(m, n, copies)
-      saved(w, l, r, cache, book, y,
-        R.valid(100n, 0n, a, w, cache, x, y, ac, ax, {==}, first, left, sound),
-        R.valid(100n, 0n, b, w, cache, x, y, bc, bx, {==}, other, right, sound),
-        R.valid(99n, 1n, a, w, cache, x, y, ac, ax, {==}, first, left, sound), R.valid(99n, 1n, b, w, cache, x, y, bc, bx, {==}, other, right, sound), sound, good)
+def fallback_good(+w: Nat, +p: Index.Layout, +q: Index.Layout, +c: Bool, +stock: B.Stock, +b: B.Book,
+    +sound: B.Sound(stock), good: B.Good(b)) -> B.Good(fallback(w,p,q,c,stock,b)):
+  +l = {I.Layout{c,I.FixedPawns{p}} : I.Layout}
+  +r = {I.Layout{c,I.FixedPawns{q}} : I.Layout}
+  +a = Slice.generate(w,l,stock,B.Empty{})
+  +d = Slice.generate(w,r,stock,B.Empty{})
+  B.union_good(a,B.union(d,b),Slice.generated(w,l,stock,B.Empty{},sound,Unit{}),
+    B.union_good(d,b,Slice.generated(w,r,stock,B.Empty{},sound,Unit{}),good))
 
-# All four reflected layouts can point to one clock-zero table. A file
-# reflection with castling rights has patched profiles and needs its own.
-def reflected(c: Bool, w: Nat, y: Q.Ranks, base: T.Table) -> T.Table:
-  match c:
-    case False{}: base
-    case True{}: Project.project(w, y)
-
-def projected(+moves: Targets.Table, +c: Bool, +w: Nat, +u: Index.Layout, +cache: B.Stock, +x: Q.Ranks) ->
-    {reflected(c, w, Castle.patch(moves, c, w, u, cache, x), Project.project(w, x)) == Project.project(w, Castle.patch(moves, c, w, u, cache, x)) : T.Table}:
-  match c:
-    case False{}: {==}
-    case True{}: {==}
-
-def extra(+moves: Targets.Table, also: Bool, root: Bool, +w: Nat, +c: Bool, +s: Index.Layout, other: Index.Layout, +cache: B.Stock, book: B.Book, +x: Q.Ranks, base: T.Table) -> B.Book:
+def extra(also: Bool, w: Nat, p: Index.Layout, q: Index.Layout, c: Bool, stock: B.Stock, b: B.Book) -> B.Book:
   match also:
-    case False{}: book
-    case True{}:
-      +u = Index.across(s)
-      a = {R.Reflection{1, False{}, c, s, u} : R.Reflection}
-      b = {R.Reflection{3, True{}, c, s, Index.across(other)} : R.Reflection}
-      +y = Castle.patch(moves, c, w, u, cache, x)
-      across(a, b, root, w, cache, book, y, reflected(c, w, y, base))
+    case False{}: b
+    case True{}: fallback(w,Index.across(p),Index.across(q),c,stock,b)
 
-def linked(+moves: Targets.Table, +f: U32, +r: Bool, +c: Bool, +w: Nat, +s: Index.Layout, +t: Index.Layout, +u: Index.Layout, +cache: B.Stock, +x: Q.Ranks) ->
-    R.Shared(R.Reflection{f, r, c, s, t}, w, x, Castle.patch(moves, c, w, u, cache, x)):
-  match c:
-    case False{}: {==}
-    case True{}: Castle.patched(moves, w, u, cache, x)
-
-def added(+moves: Targets.Table, +also: Bool, +w: Nat, +c: Bool, +s: Index.Layout, +other: Index.Layout, +cache: B.Stock, +book: B.Book, +x: Q.Ranks,
-          cert: Files(), sound: B.Sound(cache), good: B.Good(book)) ->
-    B.Good(extra(moves, also, P.check(x, R.graph(w, R.source(pair(c, s, other)), cache), x), w, c, s, other, cache, book, x, Project.project(w, x))):
+def added(+also: Bool, +w: Nat, +p: Index.Layout, +q: Index.Layout, +c: Bool, +stock: B.Stock, +b: B.Book,
+    sound: B.Sound(stock), good: B.Good(b)) -> B.Good(extra(also,w,p,q,c,stock,b)):
   match also:
     case False{}: good
-    case True{}:
-      (ac, bc) = cert
-      +u = Index.across(s)
-      +a = {R.Reflection{1, False{}, c, s, u} : R.Reflection}
-      +b = {R.Reflection{3, True{}, c, s, Index.across(other)} : R.Reflection}
-      +y = Castle.patch(moves, c, w, u, cache, x)
-      +base = P.check(x, R.graph(w, R.source(a), cache), x)
-      %Equal.sym(T.Table, reflected(c, w, y, Project.project(w, x)), Project.project(w, y), projected(moves, c, w, u, cache, x)) :
-        B.Good(across(a, b, base, w, cache, book, y, _))
-      copied(base && (R.check(a, w, cache, y) && R.check(b, w, cache, y)), a, b, w, cache, book, x, y, ac, bc,
-        linked(moves, 1, False{}, c, w, s, u, u, cache, x), linked(moves, 3, True{}, c, w, s, Index.across(other), u, cache, x), {==}, {==}, sound, good)
+    case True{}: fallback_good(w,Index.across(p),Index.across(q),c,stock,b,sound,good)
 
-def assemble(+moves: Targets.Table, also: Bool, +w: Nat, +c: Bool, +s: Index.Layout, +other: Index.Layout, +cache: B.Stock, book: B.Book, +gl: G.Graph) -> B.Book:
-  +p = pair(c, s, other)
-  +r = P.proposal(gl, w, P.mobile(s))
-  +t = Audit.ranks(r)
-  +a = Audit.passed(r)
-  b = R.check(p, w, cache, t)
-  +base = Project.project(w, t)
-  done = finish(a && b, w, R.source(p), R.target(p), cache, book, t, base)
-  extra(moves, also, a, w, c, s, other, cache, done, t, base)
+def generate(also: Bool, +w: Nat, +c: Bool, +s: Index.Layout, +other: Index.Layout, +cache: B.Stock, book: B.Book) -> B.Book:
+  extra(also,w,s,other,c,cache,fallback(w,s,other,c,cache,book))
 
-def generate(+moves: Targets.Table, also: Bool, +w: Nat, +c: Bool, +s: Index.Layout, +other: Index.Layout, +cache: B.Stock, book: B.Book) -> B.Book:
-  gl = Layers.grow(moves, w, A.one(), A.zero(), w, R.source(pair(c, s, other)), 64, cache)
-  assemble(moves, also, w, c, s, other, cache, book, gl)
-
-def generated(+moves: Targets.Table, +also: Bool, +w: Nat, +c: Bool, +s: Index.Layout, +other: Index.Layout, +cache: B.Stock, +book: B.Book, cert: Maps(), valid: Targets.Good(64n, moves), +sound: B.Sound(cache), good: B.Good(book)) ->
-    B.Good(generate(moves, also, w, c, s, other, cache, book)):
-  (colors, files) = cert
-  +p = pair(c, s, other)
-  +gl = R.graph(w, R.source(p), cache)
-  +r = P.proposal(gl, w, P.mobile(s))
-  +t = Audit.ranks(r)
-  +b = R.check(p, w, cache, t)
-  +base = Project.project(w, t)
-  %Equal.sym(G.Graph, Layers.grow(moves, w, A.one(), A.zero(), w, R.source(p), 64, cache), gl,
-    Layers.grown(moves, w, A.one(), A.zero(), w, R.source(p), 64, cache, valid)) :
-    B.Good(assemble(moves, also, w, c, s, other, cache, book, _))
-  %P.proposed(gl, w, P.mobile(s)) : B.Good(extra(moves, also, _, w, c, s, other, cache, finish(_ && b, w, R.source(p), R.target(p), cache, book, t, base), t, base))
-  +ok = P.check(t, gl, t) && b
-  +done = finish(ok, w, R.source(p), R.target(p), cache, book, t, base)
-  added(moves, also, w, c, s, other, cache, done, t, files, sound, finished(ok, w, p, cache, book, t, colors, {==}, sound, good))
+def generated(+also: Bool, +w: Nat, +c: Bool, +s: Index.Layout, +other: Index.Layout, +cache: B.Stock, +book: B.Book,
+    +sound: B.Sound(cache), good: B.Good(book)) -> B.Good(generate(also,w,c,s,other,cache,book)):
+  added(also,w,s,other,c,cache,fallback(w,s,other,c,cache,book),sound,fallback_good(w,s,other,c,cache,book,sound,good))
 
 # Check the finite board maps once, before sharing them across all files.
 def depth(xs: List<&2, Index.Layout>) -> Nat:

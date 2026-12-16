@@ -1,4 +1,5 @@
 import Base
+import ./wave_single.bend as One
 import ../laws/material.bend as Material
 import ./material_class.bend as M
 import ../laws/move_rules.bend as C
@@ -53,5 +54,5 @@ def valid_probe(+piece: A.Piece, +table: T.Table, +p: C.Position, valid: T.Valid
   Equal.cong(L.WDL, Maybe<L.WDL>, v => Some{v}, score(table, C.clock(p), p), V.value(p),
     score_correct(C.clock(p), table, p, {==}, valid))
 
-def correct(+width: Nat, +piece: A.Piece, +p: C.Position, root: A.Playable(A.single_material(piece), p)) -> {probe(piece, T.generate(width, 100n, 0n, I.prefix(piece)), p) == Some{V.value(p)} : Maybe<L.WDL>}:
-  valid_probe(piece, T.generate(width, 100n, 0n, I.prefix(piece)), p, T.generated(width, 100n, 0n, I.prefix(piece)), root)
+def correct(+width: Nat, +piece: A.Piece, +p: C.Position, root: A.Playable(A.single_material(piece), p)) -> {probe(piece, One.generate(width, I.prefix(piece)), p) == Some{V.value(p)} : Maybe<L.WDL>}:
+  valid_probe(piece, One.generate(width, I.prefix(piece)), p, One.generated(width, I.prefix(piece)), root)

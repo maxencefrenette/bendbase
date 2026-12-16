@@ -1,4 +1,5 @@
 import Base
+import ./square_rank.bend as Fast
 import ../laws/move_rules.bend as C
 import ./material_weight.bend as W
 import ./king_safety.bend as K
@@ -77,10 +78,12 @@ def closer(s: U32, n: U32) -> Bool: nearer(C.rank(s), n)
 def forward_rank(+u: Unit, +r: U32) -> Bool: nearer(r, 1) && nearer(r, 2)
 
 def coordinate(+s: U32) -> Bool:
-  U32.is_eq(offset(U32.to_nat(s), 0), s) && U32.is_lt(C.rank(s), 8)
+  U32.is_eq(offset(U32.to_nat(s), 0), s) && U32.is_lt(Fast.rank(s), 8)
 
 def bounds(+s: U32, yes: {coordinate(s) == True{} : Bool}) -> {closer(s, 1) && closer(s, 2) == True{} : Bool}:
-  range = K.and_right(U32.is_eq(offset(U32.to_nat(s), 0), s), U32.is_lt(C.rank(s), 8), yes)
+  range = Equal.trans(Bool,U32.is_lt(C.rank(s),8),U32.is_lt(Fast.rank(s),8),True{},
+    Equal.cong(U32,Bool,x => U32.is_lt(x,8),C.rank(s),Fast.rank(s),Fast.exact(s)),
+    K.and_right(U32.is_eq(offset(U32.to_nat(s), 0), s), U32.is_lt(Fast.rank(s), 8), yes))
   Range.at(~Unit, ~forward_rank, 8n, Unit{}, C.rank(s), {==}, range, {==})
 
 def squares(n: Nat) -> Bool:
@@ -93,7 +96,7 @@ def all_squares() -> {squares(64n) == True{} : Bool}:
 
 def located(+s: U32, ok: {coordinate(s) == True{} : Bool}) -> {offset(U32.to_nat(s), 0) == s : U32}:
   +a = offset(U32.to_nat(s), 0)
-  Move.eq_u32(a, s, K.and_left(U32.is_eq(a, s), U32.is_lt(C.rank(s), 8), ok))
+  Move.eq_u32(a, s, K.and_left(U32.is_eq(a, s), U32.is_lt(Fast.rank(s), 8), ok))
 
 def less(+a: Nat, +b: Nat, yes: {Nat.is_lt(a, b) == True{} : Bool}) -> W.Le(1n+a, b):
   match a b:

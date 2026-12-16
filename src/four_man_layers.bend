@@ -41,22 +41,22 @@ def subtree(right: Bool, g: Graph) -> Graph:
     case True{} Partition{_, r}: r
     case _ _: Outside{}
 
-def describe(+layout: D.Layout, cache: Lower.Cache, +p: C.Position, +xs: E.Rows) -> Graph:
+def describe(+layout: D.Layout, +old: U32, cache: Lower.Cache, +p: C.Position, +xs: E.Rows) -> Graph:
   +empty = L.no_moves(xs)
-  Vertex{Bool.not(empty), Fast.mate(empty, p), D.edges(layout, cache, xs)}
+  Vertex{Bool.not(empty), Fast.mate(empty, p), D.edges(layout, old, cache, xs)}
 
 def compact(cache: Lower.Cache, p: S.Position, +xs: J.Pending) -> Graph:
   +empty = J.empty(xs)
   Vertex{Bool.not(empty), S.mate(empty, p), Edges.finished(cache, xs)}
 
-def compact_exact(+s: D.Layout, +cache: Lower.Cache, +p: S.Position, +xs: S.Rows, legal: PreviousMover.All(xs)) ->
-    {compact(cache, p, Edges.pending(s, xs)) == describe(s, cache, S.expand(p), S.dense(xs)) : Graph}:
+def compact_exact(+s: D.Layout, +old: U32, +cache: Lower.Cache, +p: S.Position, +xs: S.Rows, legal: PreviousMover.All(xs)) ->
+    {compact(cache, p, Edges.pending(s, old, xs)) == describe(s, old, cache, S.expand(p), S.dense(xs)) : Graph}:
   +empty = S.no_moves(xs)
-  %Equal.sym(Bool, J.empty(Edges.pending(s, xs)), empty, Edges.empty_exact(s, xs)) :
-    {Vertex{Bool.not(_), S.mate(_, p), Edges.edges(s, cache, xs)} == describe(s, cache, S.expand(p), S.dense(xs)) : Graph}
-  %S.empty_exact(xs) : {Vertex{Bool.not(empty), S.mate(empty, p), Edges.edges(s, cache, xs)} == Vertex{Bool.not(_), Fast.mate(_, S.expand(p)), D.edges(s, cache, S.dense(xs))} : Graph}
-  %S.mate_exact(empty, p) : {Vertex{Bool.not(empty), S.mate(empty, p), Edges.edges(s, cache, xs)} == Vertex{Bool.not(empty), _, D.edges(s, cache, S.dense(xs))} : Graph}
-  %Edges.exact(s, cache, xs, legal) : {Vertex{Bool.not(empty), S.mate(empty, p), Edges.edges(s, cache, xs)} == Vertex{Bool.not(empty), S.mate(empty, p), _} : Graph}
+  %Equal.sym(Bool, J.empty(Edges.pending(s, old, xs)), empty, Edges.empty_exact(s, old, xs)) :
+    {Vertex{Bool.not(_), S.mate(_, p), Edges.edges(s, old, cache, xs)} == describe(s, old, cache, S.expand(p), S.dense(xs)) : Graph}
+  %S.empty_exact(xs) : {Vertex{Bool.not(empty), S.mate(empty, p), Edges.edges(s, old, cache, xs)} == Vertex{Bool.not(_), Fast.mate(_, S.expand(p)), D.edges(s, old, cache, S.dense(xs))} : Graph}
+  %S.mate_exact(empty, p) : {Vertex{Bool.not(empty), S.mate(empty, p), Edges.edges(s, old, cache, xs)} == Vertex{Bool.not(empty), _, D.edges(s, old, cache, S.dense(xs))} : Graph}
+  %Edges.exact(s, old, cache, xs, legal) : {Vertex{Bool.not(empty), S.mate(empty, p), Edges.edges(s, old, cache, xs)} == Vertex{Bool.not(empty), S.mate(empty, p), _} : Graph}
   {==}
 
 def single() -> Graph: Vertex{True{}, False{}, D.Fixed{L.Loss{}, D.End{}}}
@@ -75,64 +75,64 @@ def search(won: Bool, book: Targets.Table, s: D.Layout, k: Addr.Key, cache: Lowe
 
 def searched(+won: Bool, +book: Targets.Table, +s: D.Layout, +k: Addr.Key, +cache: Lower.Cache, valid: Targets.Good(64n, book)) ->
     {search(won, book, s, k, cache, Edges.position(s, k)) ==
-     settle(won, compact(cache, Edges.position(s, k), Edges.pending(s, S.rows(Edges.position(s, k))))) : Graph}:
+     settle(won, compact(cache, Edges.position(s, k), Edges.pending(s, D.raw(s,k), S.rows(Edges.position(s, k))))) : Graph}:
   match won:
     case True{}: {==}
     case False{}:
       +p = Edges.position(s, k)
-      Equal.cong(J.Pending, Graph, t => compact(cache, p, t), Links.load(s, k, book, p), Edges.pending(s, S.rows(p)),
+      Equal.cong(J.Pending, Graph, t => compact(cache, p, t), Links.load(s, k, book, p), Edges.pending(s, D.raw(s,k), S.rows(p)),
         Links.loaded(s, k, book, valid))
 
-def emit(book: Targets.Table, +s: D.Layout, +cache: Lower.Cache, +k: Addr.Key, q: Fixed.Target, on: Bool) -> Graph:
+def emit(+fast: Bool, book: Targets.Table, +s: D.Layout, +cache: Lower.Cache, +k: Addr.Key, q: Fixed.Target, on: Bool) -> Graph:
   match on:
     case False{}: Outside{}
     case True{}:
       +p = S.sparse(q)
-      search(Win.test(cache, p, Win.plan(s, k)), book, s, k, cache, p)
+      search(Win.test(cache, p, Win.plan(fast, s, k)), book, s, k, cache, p)
 
-def read(book: Targets.Table, +layout: D.Layout, cache: Lower.Cache, +k: Addr.Key, on: Bool) -> Graph:
-  emit(book, layout, cache, k, Edges.target(layout, k), on)
+def read(+fast: Bool, book: Targets.Table, +layout: D.Layout, cache: Lower.Cache, +k: Addr.Key, on: Bool) -> Graph:
+  emit(fast, book, layout, cache, k, Edges.target(layout, k), on)
 
-def vertex(s: D.Layout, cache: Lower.Cache, k: Addr.Key, on: Bool) -> Graph:
-  read(Targets.Empty{}, s, cache, k, on)
+def vertex(+fast: Bool, s: D.Layout, cache: Lower.Cache, k: Addr.Key, on: Bool) -> Graph:
+  read(fast, Targets.Empty{}, s, cache, k, on)
 
-def prepared(+d: Nat, +s: D.Layout, +cache: Lower.Cache, +k: Addr.Key, +on: Bool) ->
-    {read(Targets.table(d), s, cache, k, on) == vertex(s, cache, k, on) : Graph}:
+def prepared(+fast: Bool, +d: Nat, +s: D.Layout, +cache: Lower.Cache, +k: Addr.Key, +on: Bool) ->
+    {read(fast, Targets.table(d), s, cache, k, on) == vertex(fast, s, cache, k, on) : Graph}:
   match on:
     case False{}: {==}
     case True{}:
       +p = Edges.position(s, k)
-      +won = Win.test(cache, p, Win.plan(s, k))
-      +v = vertex(s, cache, k, True{})
-      +g = settle(won, compact(cache, p, Edges.pending(s, S.rows(p))))
-      Equal.trans(Graph, read(Targets.table(d), s, cache, k, True{}), g, v,
+      +won = Win.test(cache, p, Win.plan(fast, s, k))
+      +v = vertex(fast, s, cache, k, True{})
+      +g = settle(won, compact(cache, p, Edges.pending(s, D.raw(s,k), S.rows(p))))
+      Equal.trans(Graph, read(fast, Targets.table(d), s, cache, k, True{}), g, v,
         searched(won, Targets.table(d), s, k, cache, Targets.valid(d)),
         Equal.sym(Graph, v, g, searched(won, Targets.Empty{}, s, k, cache, Unit{})))
 
-def normal(+s: D.Layout, +cache: Lower.Cache, +p: S.Position) ->
-    {compact(cache, p, Edges.pending(s, S.rows(p))) == describe(s, cache, S.expand(p), Fast.all_moves(S.expand(p))) : Graph}:
-  %S.rows_exact(p) : {compact(cache, p, Edges.pending(s, S.rows(p))) == describe(s, cache, S.expand(p), _) : Graph}
-  compact_exact(s, cache, p, S.rows(p), PreviousMover.rows(p))
+def normal(+s: D.Layout, +old: U32, +cache: Lower.Cache, +p: S.Position) ->
+    {compact(cache, p, Edges.pending(s, old, S.rows(p))) == describe(s, old, cache, S.expand(p), Fast.all_moves(S.expand(p))) : Graph}:
+  %S.rows_exact(p) : {compact(cache, p, Edges.pending(s, old, S.rows(p))) == describe(s, old, cache, S.expand(p), _) : Graph}
+  compact_exact(s, old, cache, p, S.rows(p), PreviousMover.rows(p))
 
-def expected(+s: D.Layout, +cache: Lower.Cache, k: Addr.Key, +q: C.Position) -> Graph:
-  settle(Win.found(cache, q, Win.plan(s, k)), describe(s, cache, q, Fast.all_moves(q)))
+def expected(+fast: Bool, +s: D.Layout, +cache: Lower.Cache, +k: Addr.Key, +q: C.Position) -> Graph:
+  settle(Win.found(cache, q, Win.plan(fast, s, k)), describe(s, D.raw(s,k), cache, q, Fast.all_moves(q)))
 
-def described(+s: D.Layout, +cache: Lower.Cache, +k: Addr.Key) ->
-    {vertex(s, cache, k, True{}) == expected(s, cache, k, D.position(s, k, 0n)) : Graph}:
+def described(+fast: Bool, +s: D.Layout, +cache: Lower.Cache, +k: Addr.Key) ->
+    {vertex(fast, s, cache, k, True{}) == expected(fast, s, cache, k, D.position(s, k, 0n)) : Graph}:
   +p = Edges.position(s, k)
   +q = S.expand(p)
-  +won = Win.test(cache, p, Win.plan(s, k))
-  +v = vertex(s, cache, k, True{})
-  %Edges.decoded(s, k) : {v == expected(s, cache, k, _) : Graph}
-  %Win.tested(cache, p, Win.plan(s, k)) : {v == settle(_, describe(s, cache, q, Fast.all_moves(q))) : Graph}
-  %normal(s, cache, p) : {v == settle(won, _) : Graph}
+  +won = Win.test(cache, p, Win.plan(fast, s, k))
+  +v = vertex(fast, s, cache, k, True{})
+  %Edges.decoded(s, k) : {v == expected(fast, s, cache, k, _) : Graph}
+  %Win.tested(cache, p, Win.plan(fast, s, k)) : {v == settle(_, describe(s, D.raw(s,k), cache, q, Fast.all_moves(q))) : Graph}
+  %normal(s, D.raw(s,k), cache, p) : {v == settle(won, _) : Graph}
   searched(won, Targets.Empty{}, s, k, cache, Unit{})
 
 def grow(+book: Targets.Table, n: Nat, +bit: Addr.Key, +prefix: Addr.Key, +layout: D.Layout, +cache: Lower.Cache) -> Graph:
   match n:
     case 0n:
       +q = Edges.target(layout, prefix)
-      emit(book, layout, cache, prefix, q, Check.active(~W.single, D.candidates(layout, prefix), q))
+      emit(True{}, book, layout, cache, prefix, q, Check.active(~W.single, D.candidates(layout, prefix), q))
     case 1n++d:
       +next = Addr.double(bit)
       a b = grow(book, d, next, prefix, layout, cache) grow(book, d, next, Addr.combine(prefix, bit), layout, cache)
@@ -150,7 +150,7 @@ def partition_equal(+l: Graph, +r: Graph, +a: Graph, +b: Graph, left: {l == a : 
 def grown(+size: Nat, +n: Nat, +bit: Addr.Key, +k: Addr.Key, +s: D.Layout, +cache: Lower.Cache) ->
     {grow(Targets.table(size), n, bit, k, s, cache) == graph(n, bit, k, s, cache) : Graph}:
   match n:
-    case 0n: prepared(size, s, cache, k, Edges.enabled(s, k))
+    case 0n: prepared(True{}, size, s, cache, k, Edges.enabled(s, k))
     case 1n++d:
       +book = Targets.table(size)
       +next = Addr.double(bit)
@@ -220,10 +220,10 @@ def large_zero(+p: C.Position, no: {W.single(W.pieces(p)) == False{} : Bool}) ->
   %Equal.sym(Bool, W.single(W.pieces(p)), False{}, no) : {F.select(_, p, u => V.terminal(p)) == V.terminal(p) : L.WDL}
   {==}
 
-def node_correct(+f: Nat, +h: Nat, +layout: D.Layout, +cache: Lower.Cache, +p: C.Position, +xs: E.Rows, +prev: T.Table,
+def node_correct(+f: Nat, +h: Nat, +layout: D.Layout, +old: U32, +cache: Lower.Cache, +p: C.Position, +xs: E.Rows, +prev: T.Table,
     +no: {W.single(W.pieces(G.clocked(p, h))) == False{} : Bool},
     +moves: {G.rows(h, xs) == V.moves(G.clocked(p, h)) : E.Rows}, valid: Previous(f, layout, h, prev), good: Lower.Good(cache)) ->
-    {node(f, h, prev, Bool.not(L.no_moves(xs)), L.in_check(p) && L.no_moves(xs), D.edges(layout, cache, xs)) == F.layer(f, G.clocked(p, h)) : L.WDL}:
+    {node(f, h, prev, Bool.not(L.no_moves(xs)), L.in_check(p) && L.no_moves(xs), D.edges(layout, old, cache, xs)) == F.layer(f, G.clocked(p, h)) : L.WDL}:
   match f:
     case 0n:
       +q = G.clocked(p, h)
@@ -237,44 +237,44 @@ def node_correct(+f: Nat, +h: Nat, +layout: D.Layout, +cache: Lower.Cache, +p: C
       +empty = L.no_moves(xs)
       +on = Bool.not(empty)
       +mate = L.in_check(p) && empty
-      +result = D.evaluate(n, h, prev, D.edges(layout, cache, xs), L.Loss{})
+      +result = D.evaluate(n, h, prev, D.edges(layout, old, cache, xs), L.Loss{})
       +eq = Equal.trans(Bool, empty, L.no_moves(G.rows(h, xs)), L.no_moves(V.moves(q)),
         Equal.sym(Bool, L.no_moves(G.rows(h, xs)), empty, G.empty_rows(h, xs)), Equal.cong(E.Rows, Bool, L.no_moves, G.rows(h, xs), V.moves(q), moves))
       steps = Equal.trans(L.WDL, result, F.fold(n, G.rows(h, xs), L.Loss{}), F.fold(n, V.moves(q), L.Loss{}),
-        D.correct(layout, cache, xs, L.Loss{}, n, h, prev, valid, good), Equal.cong(E.Rows, L.WDL, r => F.fold(n, r, L.Loss{}), G.rows(h, xs), V.moves(q), moves))
+        D.correct(layout, old, cache, xs, L.Loss{}, n, h, prev, valid, good), Equal.cong(E.Rows, L.WDL, r => F.fold(n, r, L.Loss{}), G.rows(h, xs), V.moves(q), moves))
       %Equal.sym(L.WDL, F.layer(1n+n, q), F.play(q, u => F.fold(n, V.moves(q), L.Loss{})), large_layer(q, n, no)) :
         {Three.select_score(on, Nat.is_lt(h, 100n), mate, u => result) == _ : L.WDL}
       %eq : {Three.select_score(on, Nat.is_lt(h, 100n), mate, u => result) == V.select(Bool.not(_), q, u => F.fold(n, V.moves(q), L.Loss{})) : L.WDL}
       Three.select_correct(on, Nat.is_lt(h, 100n), mate, q, result, F.fold(n, V.moves(q), L.Loss{}), Three.terminal_clock(p, h, empty, eq), steps)
 
-def shortcut(+won: Bool, +k: Addr.Key, +s: D.Layout, +cache: Lower.Cache, +p: C.Position, +f: Nat, +h: Nat, +prev: T.Table,
-    eq: {Win.found(cache, p, Win.plan(s, k)) == won : Bool}, valid: Previous(f, s, h, prev), +good: Lower.Good(cache)) ->
-    {sweep(f, h, prev, settle(won, describe(s, cache, p, Fast.all_moves(p)))) ==
-     sweep(f, h, prev, describe(s, cache, p, Fast.all_moves(p))) : T.Table}:
+def shortcut(+fast: Bool, +won: Bool, +k: Addr.Key, +s: D.Layout, +cache: Lower.Cache, +p: C.Position, +f: Nat, +h: Nat, +prev: T.Table,
+    eq: {Win.found(cache, p, Win.plan(fast, s, k)) == won : Bool}, valid: Previous(f, s, h, prev), +good: Lower.Good(cache)) ->
+    {sweep(f, h, prev, settle(won, describe(s, D.raw(s,k), cache, p, Fast.all_moves(p)))) ==
+     sweep(f, h, prev, describe(s, D.raw(s,k), cache, p, Fast.all_moves(p))) : T.Table}:
   match won f:
     case False{} _: {==}
     case True{} 0n:
       +xs = Fast.all_moves(p)
-      +proof = Win.score(cache, p, Win.plan(s, k), 0n, h, good, eq)
+      +proof = Win.score(cache, p, Win.plan(fast, s, k), 0n, h, good, eq)
       %Equal.sym(Bool, L.no_moves(xs), False{}, Win.live(0n, xs, h, proof)) :
-        {sweep(0n, h, prev, single()) == T.Uniform{node(0n, h, prev, Bool.not(_), Fast.mate(_, p), D.edges(s, cache, xs))} : T.Table}
+        {sweep(0n, h, prev, single()) == T.Uniform{node(0n, h, prev, Bool.not(_), Fast.mate(_, p), D.edges(s, D.raw(s,k), cache, xs))} : T.Table}
       {==}
     case True{} 1n++n:
       +xs = Fast.all_moves(p)
       +empty = L.no_moves(xs)
-      +edges = D.edges(s, cache, xs)
+      +edges = D.edges(s, D.raw(s,k), cache, xs)
       +best = F.fold(n, G.rows(h, xs), L.Loss{})
-      +proof = Win.score(cache, p, Win.plan(s, k), n, h, good, eq)
+      +proof = Win.score(cache, p, Win.plan(fast, s, k), n, h, good, eq)
       %Equal.sym(Bool, empty, False{}, Win.live(n, xs, h, proof)) :
         {T.Uniform{L.Win{}} == T.Uniform{node(1n+n, h, prev, Bool.not(_), Fast.mate(empty, p), edges)} : T.Table}
-      %Equal.sym(L.WDL, D.evaluate(n, h, prev, edges, L.Loss{}), best, D.correct(s, cache, xs, L.Loss{}, n, h, prev, valid, good)) :
+      %Equal.sym(L.WDL, D.evaluate(n, h, prev, edges, L.Loss{}), best, D.correct(s, D.raw(s,k), cache, xs, L.Loss{}, n, h, prev, valid, good)) :
         {T.Uniform{L.Win{}} == T.Uniform{_} : T.Table}
       %Win.best(n, xs, h, proof) : {T.Uniform{_} == T.Uniform{best} : T.Table}
       {==}
 
-def vertex_correct(+on: Bool, +layout: D.Layout, +cache: Lower.Cache, +k: Addr.Key, +f: Nat, +h: Nat, +prev: T.Table,
+def vertex_correct(+fast: Bool, +on: Bool, +layout: D.Layout, +cache: Lower.Cache, +k: Addr.Key, +f: Nat, +h: Nat, +prev: T.Table,
                    +yes: {D.enabled(layout, k) == on : Bool}, +valid: Previous(f, layout, h, prev), +good: Lower.Good(cache)) ->
-    {sweep(f, h, prev, vertex(layout, cache, k, on)) == T.Uniform{D.slot(layout, f, h, k)} : T.Table}:
+    {sweep(f, h, prev, vertex(fast, layout, cache, k, on)) == T.Uniform{D.slot(layout, f, h, k)} : T.Table}:
   match on:
     case False{}:
       %Equal.sym(Bool, D.enabled(layout, k), False{}, yes) :
@@ -286,25 +286,25 @@ def vertex_correct(+on: Bool, +layout: D.Layout, +cache: Lower.Cache, +k: Addr.K
       +q = G.clocked(p, h)
       big = Equal.trans(Bool, W.single(W.pieces(q)), W.single(W.pieces(p)), False{},
         Equal.cong(Nat, Bool, W.single, W.pieces(q), W.pieces(p), clock_material(p, h)), large(layout, k, yes))
-      %Equal.sym(Graph, vertex(layout, cache, k, True{}), expected(layout, cache, k, p), described(layout, cache, k)) :
+      %Equal.sym(Graph, vertex(fast, layout, cache, k, True{}), expected(fast, layout, cache, k, p), described(fast, layout, cache, k)) :
         {sweep(f, h, prev, _) == T.Uniform{D.slot(layout, f, h, k)} : T.Table}
-      %Equal.sym(T.Table, sweep(f, h, prev, expected(layout, cache, k, p)), sweep(f, h, prev, describe(layout, cache, p, xs)),
-        shortcut(Win.found(cache, p, Win.plan(layout, k)), k, layout, cache, p, f, h, prev, {==}, valid, good)) :
+      %Equal.sym(T.Table, sweep(f, h, prev, expected(fast, layout, cache, k, p)), sweep(f, h, prev, describe(layout, D.raw(layout,k), cache, p, xs)),
+        shortcut(fast, Win.found(cache, p, Win.plan(fast, layout, k)), k, layout, cache, p, f, h, prev, {==}, valid, good)) :
         {_ == T.Uniform{D.slot(layout, f, h, k)} : T.Table}
       %Equal.sym(L.WDL, D.slot(layout, f, h, k), F.layer(f, D.position(layout, k, h)), D.active_slot(layout, k, f, h, yes)) :
-        {sweep(f, h, prev, describe(layout, cache, p, xs)) == T.Uniform{_} : T.Table}
-      %D.reclock(layout, k, h) : {sweep(f, h, prev, describe(layout, cache, p, xs)) == T.Uniform{F.layer(f, _)} : T.Table}
+        {sweep(f, h, prev, describe(layout, D.raw(layout,k), cache, p, xs)) == T.Uniform{_} : T.Table}
+      %D.reclock(layout, k, h) : {sweep(f, h, prev, describe(layout, D.raw(layout,k), cache, p, xs)) == T.Uniform{F.layer(f, _)} : T.Table}
       +empty = L.no_moves(xs)
       %Equal.sym(Bool, Fast.mate(empty, p), L.in_check(p) && empty, Fast.mate_exact(empty, p)) :
-        {T.Uniform{node(f, h, prev, Bool.not(empty), _, D.edges(layout, cache, xs))} == T.Uniform{F.layer(f, q)} : T.Table}
-      Equal.cong(L.WDL, T.Table, v => T.Uniform{v}, node(f, h, prev, Bool.not(L.no_moves(xs)), L.in_check(p) && L.no_moves(xs), D.edges(layout, cache, xs)),
-        F.layer(f, q), node_correct(f, h, layout, cache, p, xs, prev, big, G.all_moves(p, h), valid, good))
+        {T.Uniform{node(f, h, prev, Bool.not(empty), _, D.edges(layout, D.raw(layout,k), cache, xs))} == T.Uniform{F.layer(f, q)} : T.Table}
+      Equal.cong(L.WDL, T.Table, v => T.Uniform{v}, node(f, h, prev, Bool.not(L.no_moves(xs)), L.in_check(p) && L.no_moves(xs), D.edges(layout, D.raw(layout,k), cache, xs)),
+        F.layer(f, q), node_correct(f, h, layout, D.raw(layout,k), cache, p, xs, prev, big, G.all_moves(p, h), valid, good))
 
 def swept(+n: Nat, +bit: Addr.Key, +prefix: Addr.Key, +layout: D.Layout, +cache: Lower.Cache, +f: Nat, +h: Nat, +prev: T.Table,
           +valid: Previous(f, layout, h, prev), +good: Lower.Good(cache)) ->
     T.Good(D.slot(layout, f, h), n, bit, prefix, sweep(f, h, prev, graph(n, bit, prefix, layout, cache))):
   match n:
-    case 0n: vertex_correct(Edges.enabled(layout, prefix), layout, cache, prefix, f, h, prev, Equal.sym(Bool, Edges.enabled(layout, prefix), D.enabled(layout, prefix), Edges.enabled_exact(layout, prefix)), valid, good)
+    case 0n: vertex_correct(True{}, Edges.enabled(layout, prefix), layout, cache, prefix, f, h, prev, Equal.sym(Bool, Edges.enabled(layout, prefix), D.enabled(layout, prefix), Edges.enabled_exact(layout, prefix)), valid, good)
     case 1n++d:
       +next = Addr.double(bit)
       +right = Addr.combine(prefix, bit)

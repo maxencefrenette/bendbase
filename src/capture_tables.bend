@@ -1,4 +1,5 @@
 import Base
+import ./wave_single.bend as One
 import ./sparse_moves.bend as S
 import ./sparse_index.bend as X
 import ./three_man_sparse.bend as Sparse
@@ -15,7 +16,7 @@ type Cache is Data:
   Double{prefix: U32, first: T.Table, second: T.Table}
 
 def table(+width: Nat, +prefix: U32) -> T.Table:
-  T.generate(width, 100n, 0n, prefix)
+  One.generate(width, prefix)
 
 def build(+width: Nat, +first: U32, +second: U32, same: Bool) -> Cache:
   match same:
@@ -126,8 +127,8 @@ def Good(c: Cache) -> Data:
 
 def built(+width: Nat, +x: U32, +y: U32, +same: Bool) -> Good(build(width, x, y, same)):
   match same:
-    case True{}: T.generated(width, 100n, 0n, x)
-    case False{}: (T.generated(width, 100n, 0n, x), T.generated(width, 100n, 0n, y))
+    case True{}: One.generated(width, x)
+    case False{}: (One.generated(width, x), One.generated(width, y))
 
 def generated(+width: Nat, +pair: M.Pairing) -> Good(generate(width, pair)):
   match pair:

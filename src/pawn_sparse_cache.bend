@@ -1,7 +1,13 @@
 import Base
+import ./three_man_value.bend as Val
+import ./three_man_move.bend as Move
+import ./three_man_moves_fast.bend as Fast
+import ./three_man_edges.bend as Edge
+import ./four_man_value.bend as Layer
 import ./previous_mover.bend as Previous
 import ./pending_edges.bend as Pending
 import ./fixed_board.bend as Fixed
+import ./fixed_move.bend as Child
 import ./fixed_target.bend as Check
 import ./material_weight.bend as W
 import ./small_address.bend as Short
@@ -169,13 +175,13 @@ def Good(a: Answer, v: L.WDL) -> Data:
 
 def hit(t: T.Table, k: A.Key, on: Bool, same: Bool) -> Answer:
   match on same:
-    case True{} True{}: Some{T.read(t, k)}
+    case True{} True{}: Some{Short.read(t, k)}
     case _ _: None{}
 
 def hit_exact(+t: T.Table, +p: P.Position, +k: A.Key, +on: Bool, +same: Bool) ->
     Good(hit(t, k, on, same), Cache.hit(t, zero(p), k, on, same)):
   match on same:
-    case True{} True{}: {==}
+    case True{} True{}: Short.read_exact(t,k)
     case True{} False{}: Unit{}
     case False{} _: Unit{}
 
@@ -276,13 +282,16 @@ def accepted(+ok: Bool, +v: L.WDL, +p: P.Position) ->
 def row(+p: P.Position, m: Maybe<&2, Three.Entry>) -> Answer:
   match m:
     case None{}: None{}
-    case Some{Three.Row{k, v}}: accept(X.equal(p, One.position(k)), v)
+    case Some{Three.Row{k, v}}: accept(Check.raw(p, One.target(k)), v)
 
 def row_exact(+p: P.Position, +m: Maybe<&2, Three.Entry>) ->
     Good(row(p, m), Lower.read(p, m)):
   match m:
     case None{}: Unit{}
-    case Some{Three.Row{+k, +v}}: accepted(X.equal(p, One.position(k)), v, p)
+    case Some{Three.Row{+k, +v}}:
+      %Equal.sym(Bool,Check.raw(p,One.target(k)),X.equal(p,One.position(k)),Check.raw_exact(p,One.target(k))) :
+        Good(accept(_,v),Lower.read(p,m))
+      accepted(X.equal(p, One.position(k)), v, p)
 
 def single(t: Three.Table, +p: P.Position, n: Nat) -> Answer:
   match n:
@@ -301,7 +310,7 @@ def single_exact(+t: Three.Table, +p: P.Position, +n: Nat) ->
 def promoted_exact(+t: T.Table, +p: P.Position, +k: A.Key, +on: Bool, +same: Bool) ->
     Good(hit(t, k, on, same), Four.cached(t, zero(p), k, on, same)):
   match on same:
-    case True{} True{}: {==}
+    case True{} True{}: Short.read_exact(t,k)
     case True{} False{}: Unit{}
     case False{} _: Unit{}
 
@@ -480,26 +489,73 @@ def located_exact(+c: Cache.Stock, +p: P.Position, +v: Maybe<&2, A.Key>, ok: Acc
 def sound(+c: Cache.Stock, +p: P.Position, legal: Legal(p)) -> Good(probe(c, p), Cache.reset(c, P.expand(p))):
   located_exact(c, p, hint(p), accurate(p), legal)
 
-def finish(a: Answer, c: Cache.Stock, p: P.Position) -> L.WDL:
+# Capturing the last pawn leaves no material key to look up. Use the
+# same sparse terminal test as a capture of the last officer, including
+# its explicit mate check for a checked position.
+def bare(p: P.Position) -> L.WDL:
+  match p:
+    case P.Pos{b,w,r,e,_}:
+      +q = {P.Pos{b,w,r,e,0n} : P.Position}
+      One.terminal(P.checked(q),q)
+
+def bare_exact(+p: P.Position) -> {bare(p) == Val.terminal(zero(p)) : L.WDL}:
+  match p:
+    case P.Pos{+b,+w,+r,+e,_}:
+      +q = {P.Pos{b,w,r,e,0n} : P.Position}
+      +on = P.checked(q)
+      +v = P.expand(q)
+      Equal.trans(L.WDL,bare(p),Edge.terminal(on,v),Val.terminal(v),One.terminal_exact(on,b,w,r,e),
+        Edge.terminal_exact(on,v,Equal.sym(Bool,on,L.in_check(v),
+          Equal.trans(Bool,on,Fast.in_check(v),L.in_check(v),P.checked_exact(q),Fast.check_exact(v)))))
+
+def kings(+p: C.Position, +n: Nat, eq: {W.pieces(p) == n : Nat}, now: W.Le(n,0n)) -> {Val.terminal(p) == V.value(p) : L.WDL}:
+  +size = W.pieces(p)
+  +none = W.lower(n,size,0n,Equal.sym(Nat,size,n,eq),now)
+  +room = W.weaken(size,0n,none)
+  +inactive = Val.no_extra(p,Equal.trans(Bool,Move.active(p),Nat.is_eq(size,1n),False{},
+    Val.activity(p,room),Val.empty_count(size,none)))
+  +f = Nat.sub(100n,C.clock(p))
+  +a = Val.inactive(f,p,inactive)
+  +b = Layer.small_score(f,p,W.small(size,room))
+  +d = V.old_score(p,V.old(size,W.weaken(size,1n,room)))
+  Equal.sym(L.WDL,V.value(p),Val.terminal(p),
+    Equal.trans(L.WDL,V.value(p),Layer.value(p),Val.terminal(p),d,
+      Equal.trans(L.WDL,Layer.value(p),Val.value(p),Val.terminal(p),b,a)))
+
+def miss(n: Nat, c: Cache.Stock, +p: P.Position) -> L.WDL:
+  match n:
+    case 0n: bare(p)
+    case 1n+_: Cache.reset(c,P.expand(p))
+
+def missed(+n: Nat, +c: Cache.Stock, +p: P.Position, eq: {W.pieces(zero(p)) == n : Nat}, valid: Cache.Sound(c)) ->
+    {miss(n,c,p) == Cache.reset(c,P.expand(p)) : L.WDL}:
+  match n:
+    case 1n+_: {==}
+    case 0n:
+      +v = zero(p)
+      Equal.trans(L.WDL,bare(p),V.value(v),Cache.reset(c,P.expand(p)),
+        Equal.trans(L.WDL,bare(p),Val.terminal(v),V.value(v),bare_exact(p),kings(v,0n,eq,Unit{})),
+        Equal.sym(L.WDL,Cache.reset(c,P.expand(p)),V.value(v),Cache.reset_correct(c,P.expand(p),valid)))
+
+def finish(a: Answer, c: Cache.Stock, +p: P.Position) -> L.WDL:
   match a:
     case Some{v}: v
-    case None{}: Cache.reset(c, P.expand(p))
+    case None{}: miss(Edges.weight(p),c,p)
 
-def finished(+a: Answer, +c: Cache.Stock, +p: P.Position, good: Good(a, Cache.reset(c, P.expand(p)))) ->
+def finished(+a: Answer, +c: Cache.Stock, +p: P.Position, good: Good(a, Cache.reset(c, P.expand(p))), valid: Cache.Sound(c)) ->
     {finish(a, c, p) == Cache.reset(c, P.expand(p)) : L.WDL}:
   match a:
     case Some{_}: good
-    case None{}: {==}
+    case None{}: missed(Edges.weight(p),c,p,Equal.sym(Nat,Edges.weight(p),W.pieces(zero(p)),Edges.weight_exact(p)),valid)
 
 def reset(+c: Cache.Stock, +p: P.Position) -> L.WDL:
   finish(probe(c, p), c, p)
 
-def exact(+c: Cache.Stock, +p: P.Position, legal: Legal(p)) -> {reset(c, p) == Cache.reset(c, P.expand(p)) : L.WDL}:
-  finished(probe(c, p), c, p, sound(c, p, legal))
+def exact(+c: Cache.Stock, +p: P.Position, legal: Legal(p), valid: Cache.Sound(c)) -> {reset(c, p) == Cache.reset(c, P.expand(p)) : L.WDL}:
+  finished(probe(c, p), c, p, sound(c, p, legal),valid)
 
-# When trying a single pawn push, check the expected successor plane
-# before deriving the material key. The full position still has to agree
-# with the decoded slot. Any miss goes through the usual directory.
+# A cached reset is usable only when the full child agrees with
+# the decoded position. Otherwise try the general directory.
 def by_key(w: Nat, +c: Bool, +l: I.Layout, ep: U32, t: T.Table, p: P.Child, +k: A.Key) -> Answer:
   +a = Short.clip(w, k)
   +q = Z.target(c, l, a, ep)
@@ -534,48 +590,194 @@ def direct_good(+w: Nat, +s: Plane.Layout, +ep: U32, +t: T.Table, +p: P.Child,
   %Cache.plane_correct(w, s, ep, t, zero(v), valid) : Good(plane(w, s, ep, t, v), _)
   plane_exact(w, s, ep, t, v, legal)
 
-def first(on: Bool, c: Cache.Stock, p: P.Child) -> Answer:
-  match on c:
-    case True{} Cache.Cached{_, Cache.Slice{w, s, ep, t}, _}: direct(w, s, ep, t, p)
-    case True{} Cache.Cached{_, Cache.ReflectedSlice{w, s, ep, t}, _}: direct(w, s, ep, t, p)
-    case _ _: None{}
+# Promotions usually keep all four men. Read the resulting officer
+# table using the fixed slots and check its decoded layout directly.
+def take(w: Nat, pair: M.Pairing, owner: Bool, t: T.Table, p: P.Child, +k: A.Key) -> Answer:
+  +l = {D.Layout{pair,owner,w} : D.Layout}
+  +a = D.slot_address(l,k)
+  +q = Edges.target(l,a)
+  hit(t,k,Check.usable(~W.single,D.candidates(l,a),q),Check.equal(p,q))
 
-def likely(m: C.Move) -> Bool:
+def taken(+w: Nat, +a: M.Pairing, +owner: Bool, +t: T.Table, +p: P.Child, +k: A.Key) ->
+    {take(w,a,owner,t,p,k) == side(w,a,owner,t,P.position(p),k) : Answer}:
+  +l = {D.Layout{a,owner,w} : D.Layout}
+  +i = D.slot_address(l,k)
+  +q = Edges.target(l,i)
+  +on = Check.usable(~W.single,D.candidates(l,i),q)
+  +v = P.position(p)
+  Equal.cong(Bool,Answer,b => hit(t,k,on,b),Check.equal(p,q),Check.raw(v,q),
+    Equal.trans(Bool,Check.equal(p,q),X.equal(v,P.sparse(q)),Check.raw(v,q),Check.equal_exact(p,q),
+      Equal.sym(Bool,Check.raw(v,q),X.equal(v,P.sparse(q)),Check.raw_exact(v,q))))
+
+def orient(w: Nat, a: M.Pairing, t: Four.Tables, owner: Bool, p: P.Child, k: A.Key) -> Answer:
+  match t owner:
+    case Four.WhiteFirst{x} _: take(w,a,True{},x,p,k)
+    case Four.Shared{x} _: take(w,a,owner,x,p,k)
+    case Four.Both{x,_} True{}: take(w,a,True{},x,p,k)
+    case Four.Both{_,x} False{}: take(w,a,False{},x,p,k)
+
+def oriented(+w: Nat, +a: M.Pairing, +t: Four.Tables, +owner: Bool, +p: P.Child, +k: A.Key) ->
+    {orient(w,a,t,owner,p,k) == select(w,a,t,owner,P.position(p),k) : Answer}:
+  match t owner:
+    case Four.WhiteFirst{+x} _: taken(w,a,True{},x,p,k)
+    case Four.Shared{+x} _: taken(w,a,owner,x,p,k)
+    case Four.Both{+x,_} True{}: taken(w,a,True{},x,p,k)
+    case Four.Both{_,+x} False{}: taken(w,a,False{},x,p,k)
+
+def positioned(+w: Nat, +a: M.Pairing, t: Four.Tables, +p: P.Child, small: Bool) -> Answer:
+  match small:
+    case False{}: None{}
+    case True{}:
+      +raw = Sparse.child_key(a,p)
+      +u = F.owner(raw)
+      orient(w,a,t,u,p,A.small(F.index(w,a,u,raw)))
+
+def positioned_exact(+w: Nat, +a: M.Pairing, +t: Four.Tables, +p: P.Child, +small: Bool) ->
+    {positioned(w,a,t,p,small) == pair(w,a,t,P.position(p),small) : Answer}:
+  match small:
+    case False{}: {==}
+    case True{}:
+      +raw = Sparse.child_key(a,p)
+      +u = F.owner(raw)
+      %Sparse.child_exact(a,p) : {positioned(w,a,t,p,small) == select(w,a,t,F.owner(_),P.position(p),A.small(F.index(w,a,F.owner(_),_))) : Answer}
+      oriented(w,a,t,u,p,A.small(F.index(w,a,u,raw)))
+
+def promoted(+w: Nat, +a: M.Pairing, +t: Four.Tables, +p: P.Child, legal: Legal(P.position(p)),
+    valid: Cache.ValidEntry(Cache.Pair{w,a,t})) ->
+    Good(positioned(w,a,t,p,V.legacy(Edges.count(p))), V.value(zero(P.position(p)))):
+  +e = {Cache.Pair{w,a,t} : Cache.Entry}
+  +q = P.position(p)
+  +small = V.legacy(Edges.weight(q))
+  %Cache.read_correct(e,zero(q),G.time(P.expand(q),0n),valid) :
+    Good(positioned(w,a,t,p,V.legacy(Edges.count(p))),_)
+  %Equal.sym(Nat,Edges.count(p),Edges.weight(q),Edges.counted(p)) :
+    Good(positioned(w,a,t,p,V.legacy(_)),Cache.read(e,zero(q)))
+  %Equal.sym(Answer,positioned(w,a,t,p,small),pair(w,a,t,q,small),positioned_exact(w,a,t,p,small)) :
+    Good(_,Cache.read(e,zero(q)))
+  read_exact(e,q,legal)
+
+# Capturing a pawn often leaves one officer. Compare its table row
+# directly against the three occupied slots before expanding the board.
+def captured_row(+p: P.Child, m: Maybe<&2,Three.Entry>) -> Answer:
   match m:
-    case C.Step{a, b, z}: U32.is_eq(z, 0) && U32.is_eq(C.delta(a, b), 8)
+    case None{}: None{}
+    case Some{Three.Row{k,v}}: accept(Check.equal(p,One.target(k)),v)
+
+def captured_exact(+p: P.Child, +m: Maybe<&2,Three.Entry>) ->
+    {captured_row(p,m) == row(P.position(p),m) : Answer}:
+  match m:
+    case None{}: {==}
+    case Some{Three.Row{+k,+v}}:
+      +t = One.target(k)
+      +q = P.position(p)
+      Equal.cong(Bool,Answer,x => accept(x,v),Check.equal(p,t),Check.raw(q,t),
+        Equal.trans(Bool,Check.equal(p,t),X.equal(q,P.sparse(t)),Check.raw(q,t),Check.equal_exact(p,t),
+          Equal.sym(Bool,Check.raw(q,t),X.equal(q,P.sparse(t)),Check.raw_exact(q,t))))
+
+def remaining(n: Nat, t: Three.Table, +p: P.Child) -> Answer:
+  match n:
+    case 1n: captured_row(p,Three.find(t,One.child_key(p)))
+    case _: None{}
+
+def left_exact(+n: Nat, +t: Three.Table, +p: P.Child) ->
+    {remaining(n,t,p) == single(t,P.position(p),n) : Answer}:
+  match n:
+    case 0n: {==}
+    case 1n:
+      %One.child_exact(p) : {remaining(n,t,p) == row(P.position(p),Three.find(t,_)) : Answer}
+      captured_exact(p,Three.find(t,One.child_key(p)))
+    case 2n+_: {==}
+
+def remaining_good(+t: Three.Table, +p: P.Child, legal: Legal(P.position(p)), valid: Cache.ValidEntry(Cache.Single{t})) ->
+    Good(remaining(Edges.count(p),t,p),V.value(zero(P.position(p)))):
+  +q = P.position(p)
+  +e = {Cache.Single{t} : Cache.Entry}
+  +n = Edges.weight(q)
+  %Cache.read_correct(e,zero(q),G.time(P.expand(q),0n),valid) :
+    Good(remaining(Edges.count(p),t,p),_)
+  %Equal.sym(Nat,Edges.count(p),n,Edges.counted(p)) :
+    Good(remaining(_,t,p),Cache.read(e,zero(q)))
+  %Equal.sym(Answer,remaining(n,t,p),single(t,q,n),left_exact(n,t,p)) :
+    Good(_,Cache.read(e,zero(q)))
+  read_exact(e,q,legal)
+
+def first(e: Cache.Entry, +p: P.Child) -> Answer:
+  match e:
+    case Cache.Single{t}: remaining(Edges.count(p),t,p)
+    case Cache.Pair{w,a,t}: positioned(w,a,t,p,V.legacy(Edges.count(p)))
+    case Cache.Slice{w, s, ep, t}: direct(w, s, ep, t, p)
+    case Cache.ReflectedSlice{w, s, ep, t}: direct(w, s, ep, t, p)
+
+# Preload the possible successor tables of a pawn slice. The fixed
+# decoder validates the full child, so even a colliding tag is harmless.
+def include(~T: Data, ~next: T -> U32 -> I.Men, b: Fixed.Slot<T>, s: U32) -> I.Men:
+  match b:
+    case Fixed.Empty{_}: I.Empty{}
+    case Fixed.Held{n,w,k,t}:
+      +a = U32.add(s,U32.from_nat(n))
+      I.include(w,a,k,next(t,U32.inc(a)))
+
+def last(v: Fixed.Slot<Nat>, s: U32) -> I.Men: include(~Nat,~(a => b => I.Empty{}),v,s)
+def two_slots(v: Fixed.Slot<Fixed.Slot<Nat>>, s: U32) -> I.Men: include(~Fixed.Slot<Nat>,~last,v,s)
+def three_slots(v: Fixed.Three, s: U32) -> I.Men: include(~Fixed.Slot<Fixed.Slot<Nat>>,~two_slots,v,s)
+
+def tag(q: P.Child) -> A.Key:
+  match q:
+    case P.Child{Child.Inline{b},_,_,ep,_}: Cache.ordinary_key(include(~Fixed.Three,~three_slots,b,0),ep)
+    case _: A.zero()
+
+def by_tag(c: Cache.Stock, +k: A.Key, on: Bool, q: P.Child) -> Answer:
+  match c on:
+    case Cache.Cached{_,e,_} True{}: first(e,q)
+    case Cache.Cached{_,_,+tail} False{}: by_tag(tail,k,Cache.matches(tail,k),q)
+    case Cache.Stock{_,_} _: None{}
+
+def guess(+c: Cache.Stock, +q: P.Child) -> Answer:
+  +k = tag(q)
+  by_tag(c,k,Cache.matches(c,k),q)
 
 def chosen(a: Answer, c: Cache.Stock, q: P.Child) -> L.WDL:
   match a:
     case None{}: reset(c, P.position(q))
     case Some{v}: v
 
-def trial(+c: Cache.Stock, m: C.Move, +q: P.Child) -> L.WDL:
-  chosen(first(likely(m), c, q), c, q)
+def trial(+c: Cache.Stock, +q: P.Child) -> L.WDL:
+  chosen(guess(c,q), c, q)
 
-def first_good(+on: Bool, +c: Cache.Stock, +p: P.Child, legal: Legal(P.position(p)), good: Cache.Sound(c)) ->
-    Good(first(on, c, p), V.value(zero(P.position(p)))):
-  match on c:
-    case False{} _: Unit{}
-    case True{} Cache.Stock{_, _}: Unit{}
-    case True{} Cache.Cached{_, Cache.Single{_}, _}: Unit{}
-    case True{} Cache.Cached{_, Cache.Pair{_, _, _}, _}: Unit{}
-    case True{} Cache.Cached{_, Cache.Slice{+w, +s, +ep, +t}, _}:
-      (valid, _) = good
-      direct_good(w, s, ep, t, p, legal, valid)
-    case True{} Cache.Cached{_, Cache.ReflectedSlice{+w, +s, +ep, +t}, _}:
-      (valid, _) = good
-      direct_good(w, s, ep, t, p, legal, valid)
+def first_good(+e: Cache.Entry, +p: P.Child, legal: Legal(P.position(p)), valid: Cache.ValidEntry(e)) ->
+    Good(first(e, p), V.value(zero(P.position(p)))):
+  match e:
+    case Cache.Single{+t}: remaining_good(t,p,legal,valid)
+    case Cache.Pair{+w,+a,+t}: promoted(w,a,t,p,legal,valid)
+    case Cache.Slice{+w, +s, +ep, +t}: direct_good(w, s, ep, t, p, legal, valid)
+    case Cache.ReflectedSlice{+w, +s, +ep, +t}: direct_good(w, s, ep, t, p, legal, valid)
+
+def by_tag_good(+c: Cache.Stock, +k: A.Key, +on: Bool, +q: P.Child, legal: Legal(P.position(q)), good: Cache.Sound(c)) ->
+    Good(by_tag(c,k,on,q), V.value(zero(P.position(q)))):
+  match c on:
+    case Cache.Cached{_,+e,_} True{}:
+      (valid,_) = good
+      first_good(e,q,legal,valid)
+    case Cache.Cached{_,_,+tail} False{}:
+      (_,valid) = good
+      by_tag_good(tail,k,Cache.matches(tail,k),q,legal,valid)
+    case Cache.Stock{_,_} _: Unit{}
+
+def guessed(+c: Cache.Stock, +q: P.Child, legal: Legal(P.position(q)), good: Cache.Sound(c)) ->
+    Good(guess(c,q), V.value(zero(P.position(q)))):
+  +k = tag(q)
+  by_tag_good(c,k,Cache.matches(c,k),q,legal,good)
 
 def chosen_exact(+a: Answer, +c: Cache.Stock, +q: P.Child, legal: Legal(P.position(q)),
     yes: Good(a, V.value(zero(P.position(q)))), good: Cache.Sound(c)) ->
     {chosen(a, c, q) == Cache.reset(c, P.expand(P.position(q))) : L.WDL}:
   match a:
-    case None{}: exact(c, P.position(q), legal)
+    case None{}: exact(c, P.position(q), legal, good)
     case Some{+v}:
       +p = P.position(q)
       Equal.trans(L.WDL, v, V.value(zero(p)), Cache.reset(c, P.expand(p)), yes,
         Equal.sym(L.WDL, Cache.reset(c, P.expand(p)), V.value(zero(p)), Cache.reset_correct(c, P.expand(p), good)))
 
-def trial_exact(+c: Cache.Stock, +m: C.Move, +q: P.Child, +legal: Legal(P.position(q)), +good: Cache.Sound(c)) ->
-    {trial(c, m, q) == Cache.reset(c, P.expand(P.position(q))) : L.WDL}:
-  chosen_exact(first(likely(m), c, q), c, q, legal, first_good(likely(m), c, q, legal, good), good)
+def trial_exact(+c: Cache.Stock, +q: P.Child, +legal: Legal(P.position(q)), +good: Cache.Sound(c)) ->
+    {trial(c, q) == Cache.reset(c, P.expand(P.position(q))) : L.WDL}:
+  chosen_exact(guess(c,q), c, q, legal, guessed(c,q,legal,good), good)

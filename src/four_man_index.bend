@@ -51,7 +51,7 @@ def same(a: C.KindOfMan, b: C.KindOfMan) -> Bool:
 
 def ordered_pair(p: M.Pairing) -> Bool:
   match p:
-    case M.Together{a, b}: same(M.kind(a), M.kind(b))
+    case M.Together{a, b}: U32.is_eq(M.piece_id(a), M.piece_id(b))
     case M.Apart{_, _}: False{}
 
 def arranged(sorted: Bool, +k: U32) -> Bool:
@@ -96,7 +96,7 @@ def scan(+b: C.Board, +s: U32, +kind: C.KindOfMan, +equal_split: Bool, +k: U32) 
 
 def equal_split(pair: M.Pairing) -> Bool:
   match pair:
-    case M.Apart{a, b}: same(M.kind(a), M.kind(b))
+    case M.Apart{a, b}: U32.is_eq(M.piece_id(a), M.piece_id(b))
     case M.Together{_, _}: False{}
 
 def key(+pair: M.Pairing, p: C.Position) -> U32:
@@ -158,7 +158,7 @@ def expand_slot(compact: Bool, +k: U32) -> U32:
     case False{}: k
     case True{}:
       +tag = square(k, 1n)
-      unpack_slot(U32.is_eq(tag, square(k, 7n)) && U32.is_ge(tag, 2) && U32.is_lt(tag, 32), k, tag)
+      unpack_slot(U32.is_eq(tag, square(k, 7n)) && U32.is_lt(U32.sub(tag, 2), 30), k, tag)
 
 def store(compact: Bool, k: U32) -> U32:
   match compact:

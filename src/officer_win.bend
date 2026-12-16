@@ -26,10 +26,11 @@ def capture(ours: Bool, +w: Bool, +raw: U32, x: M.Piece, y: M.Piece) -> Maybe<&2
     case True{}: Hint.major(w, Hint.king(w, raw), I.square(raw, 13n), I.square(raw, 19n), x)
     case False{}: Hint.major(w, Hint.king(w, raw), I.square(raw, 19n), I.square(raw, 13n), y)
 
-def plan(+s: D.Layout, k: A.Key) -> Maybe<&2, C.Move>:
-  match s:
-    case D.Layout{M.Together{_, _}, _, _}: None{}
-    case D.Layout{M.Apart{x, y}, +owner, _}:
+def plan(fast: Bool, +s: D.Layout, k: A.Key) -> Maybe<&2, C.Move>:
+  match fast s:
+    case False{} _: None{}
+    case True{} D.Layout{M.Together{_, _}, _, _}: None{}
+    case True{} D.Layout{M.Apart{x, y}, +owner, _}:
       +raw = D.raw(s, k)
       +w = U32.is_ne(U32.and(raw, 1), 0)
       capture(Bool.not(Bool.xor(owner, w)), w, raw, x, y)

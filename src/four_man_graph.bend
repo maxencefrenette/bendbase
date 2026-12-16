@@ -1,4 +1,5 @@
 import Base
+import ./wave_map.bend as Map
 import ./small_address.bend as Short
 import ./previous_mover.bend as PreviousMover
 import ./table_address.bend as Addr
@@ -155,15 +156,40 @@ def capture(cache: Lower.Cache, +q: C.Position, small: Bool, tail: Edges) -> Edg
     case True{}: Fixed{Lower.score(cache, q), tail}
     case False{}: Other{q, True{}, tail}
 
-def edges(+layout: Layout, +cache: Lower.Cache, rows: E.Rows) -> Edges:
+# Ordinary moves preserve the four slots. Castling can also move a rook,
+# so keep the general decoder whenever the parent has rights. The chosen
+# key is a hint. The graph still requires a matching enabled destination.
+def plain(s: Layout, old: U32) -> Bool:
+  match s:
+    case Layout{_, owner, _}: owner && U32.is_eq(U32.shrn(old,25n),0)
+
+# Quiet moves change the turn and just one square. The edge checker
+# confirms every proposed slot, including any reordering of equal men.
+def field(+a: U32, +old: U32) -> Nat:
+  U32.to_nat(C.choose(U32.is_eq(a,I.square(old,1n)),1,
+    C.choose(U32.is_eq(a,I.square(old,7n)),7,C.choose(U32.is_eq(a,I.square(old,13n)),13,19))))
+
+def update(+a: U32, b: U32, +old: U32) -> U32:
+  U32.xor(U32.xor(old,1),U32.shln(U32.xor(a,b),field(a,old)))
+
+def hint(s: Layout, old: U32, m: C.Move) -> Addr.Key:
+  match s m:
+    case Layout{p,_,_} C.Step{a,b,_}: Addr.small(Map.canonical(update(a,b,old),I.ordered_pair(p)))
+
+def route(quick: Bool, s: Layout, old: U32, m: C.Move, p: C.Position) -> Addr.Key:
+  match quick:
+    case True{}: hint(s,old,m)
+    case False{}: key(s,p)
+
+def edges(+layout: Layout, +old: U32, +cache: Lower.Cache, rows: E.Rows) -> Edges:
   match rows:
     case Nil{}: End{}
-    case C.Played{_, +q, True{}} <> rest: capture(cache, q, W.single(W.pieces(G.clocked(q, 0n))), edges(layout, cache, rest))
-    case C.Played{_, +q, False{}} <> rest:
-      +k = key(layout, q)
+    case C.Played{_, +q, True{}} <> rest: capture(cache, q, W.single(W.pieces(G.clocked(q, 0n))), edges(layout, old, cache, rest))
+    case C.Played{+m, +q, False{}} <> rest:
+      +k = route(plain(layout,old),layout,old,m,q)
       +a = address(layout, k)
       +decoded = position(layout, a, 0n)
-      quiet(q, k, usable(layout, a, decoded), Three.same_position(G.clocked(q, 0n), decoded), edges(layout, cache, rest))
+      quiet(q, k, usable(layout, a, decoded), Three.same_position(G.clocked(q, 0n), decoded), edges(layout, old, cache, rest))
 
 def improve(prev: T.Table, k: Addr.Key, acc: L.WDL) -> L.WDL:
   match acc:
@@ -289,27 +315,27 @@ def capture_correct(+cache: Lower.Cache, +q: C.Position, +small: Bool, +tail: Ed
         Equal.sym(L.WDL, F.layer(f, p), V.value(p), F.small_score(f, p, yes)))
       Equal.cong(L.WDL, L.WDL, v => evaluate(f, h, prev, tail, L.better(acc, L.flip(v))), Lower.score(cache, q), F.layer(f, p), same)
 
-def edge_step(+layout: Layout, +cache: Lower.Cache, +row: C.MoveResult, +rows: E.Rows, +acc: L.WDL, +f: Nat, +h: Nat, +prev: T.Table,
+def edge_step(+layout: Layout, +old: U32, +cache: Lower.Cache, +row: C.MoveResult, +rows: E.Rows, +acc: L.WDL, +f: Nat, +h: Nat, +prev: T.Table,
               valid: Valid(layout, f, 1n+h, prev), good: Lower.Good(cache)) ->
-    {evaluate(f, h, prev, edges(layout, cache, row <> rows), acc) ==
-     evaluate(f, h, prev, edges(layout, cache, rows), L.better(acc, L.flip(F.layer(f, L.child(G.advance(h, row)))))) : L.WDL}:
+    {evaluate(f, h, prev, edges(layout, old, cache, row <> rows), acc) ==
+     evaluate(f, h, prev, edges(layout, old, cache, rows), L.better(acc, L.flip(F.layer(f, L.child(G.advance(h, row)))))) : L.WDL}:
   match row:
-    case C.Played{_, +q, True{}}: capture_correct(cache, q, W.single(W.pieces(G.clocked(q, 0n))), edges(layout, cache, rows), acc, f, h, prev, {==}, good)
-    case C.Played{_, +q, False{}}:
-      +k = key(layout, q)
+    case C.Played{_, +q, True{}}: capture_correct(cache, q, W.single(W.pieces(G.clocked(q, 0n))), edges(layout, old, cache, rows), acc, f, h, prev, {==}, good)
+    case C.Played{+m, +q, False{}}:
+      +k = route(plain(layout,old),layout,old,m,q)
       +a = address(layout, k)
       quiet_correct(layout, q, k, enabled(layout, a), Three.same_position(G.clocked(q, 0n), position(layout, a, 0n)), {==},
-        edges(layout, cache, rows), acc, f, h, prev, {==}, valid)
+        edges(layout, old, cache, rows), acc, f, h, prev, {==}, valid)
 
-def correct(+layout: Layout, +cache: Lower.Cache, +rows: E.Rows, +acc: L.WDL, +f: Nat, +h: Nat, +prev: T.Table,
+def correct(+layout: Layout, +old: U32, +cache: Lower.Cache, +rows: E.Rows, +acc: L.WDL, +f: Nat, +h: Nat, +prev: T.Table,
             +valid: Valid(layout, f, 1n+h, prev), +good: Lower.Good(cache)) ->
-    {evaluate(f, h, prev, edges(layout, cache, rows), acc) == F.fold(f, G.rows(h, rows), acc) : L.WDL}:
+    {evaluate(f, h, prev, edges(layout, old, cache, rows), acc) == F.fold(f, G.rows(h, rows), acc) : L.WDL}:
   match rows:
     case Nil{}: Equal.sym(L.WDL, F.fold(f, [], acc), acc, F.fold_empty(f, acc))
     case +r <> +rest:
       +head = G.advance(h, r)
       +next = L.better(acc, L.flip(F.layer(f, L.child(head))))
       %Equal.sym(L.WDL, F.fold(f, head <> G.rows(h, rest), acc), F.fold(f, G.rows(h, rest), next), F.fold_step(f, head, G.rows(h, rest), acc)) :
-        {evaluate(f, h, prev, edges(layout, cache, r <> rest), acc) == _ : L.WDL}
-      Equal.trans(L.WDL, evaluate(f, h, prev, edges(layout, cache, r <> rest), acc), evaluate(f, h, prev, edges(layout, cache, rest), next),
-        F.fold(f, G.rows(h, rest), next), edge_step(layout, cache, r, rest, acc, f, h, prev, valid, good), correct(layout, cache, rest, next, f, h, prev, valid, good))
+        {evaluate(f, h, prev, edges(layout, old, cache, r <> rest), acc) == _ : L.WDL}
+      Equal.trans(L.WDL, evaluate(f, h, prev, edges(layout, old, cache, r <> rest), acc), evaluate(f, h, prev, edges(layout, old, cache, rest), next),
+        F.fold(f, G.rows(h, rest), next), edge_step(layout, old, cache, r, rest, acc, f, h, prev, valid, good), correct(layout, old, cache, rest, next, f, h, prev, valid, good))

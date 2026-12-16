@@ -1,4 +1,5 @@
 import Base
+import ./fixed_move.bend as H
 import ../laws/move_rules.bend as C
 import ../laws/laws.bend as L
 import ./sparse_board.bend as B
@@ -8,10 +9,25 @@ import ./three_man_moves_fast.bend as F
 import ./move_exact.bend as E
 
 # Test one proposed continuation without building the other moves.
-def attempt(on: Bool, t: B.Board, w: Bool, r: U32, ep: U32, h: Nat, a: U32, b: U32, k: C.KindOfMan, z: U32, dest: C.Cell) -> P.Rows:
+def collect(u: Unit, r: P.Row, t: P.Rows) -> P.Rows: r <> t
+
+def collected(+xs: P.Rows) -> {P.fold(~Unit,~P.Rows,~collect,Unit{},xs,[]) == xs : P.Rows}:
+  match xs:
+    case Nil{}: {==}
+    case +r <> +t:
+      Equal.cong(P.Rows,P.Rows,v => r <> v,P.fold(~Unit,~P.Rows,~collect,Unit{},t,[]),t,collected(t))
+
+def attempt(on: Bool, +t: B.Board, w: Bool, r: U32, ep: U32, h: Nat, +a: U32, b: U32, k: C.KindOfMan, z: U32, dest: C.Cell) -> P.Rows:
   match on:
-    case True{}: P.attempt(t, w, r, ep, h, a, b, k, z, dest)
+    case True{}: P.push(~Unit,~P.Rows,~collect,Unit{},H.lift(t,a),t,w,r,ep,h,a,b,k,z,dest,[])
     case False{}: []
+
+def pushed(+t: B.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +k: C.KindOfMan, +z: U32, +dest: C.Cell) ->
+    {attempt(True{},t,w,r,ep,h,a,b,k,z,dest) == P.attempt(t,w,r,ep,h,a,b,k,z,dest) : P.Rows}:
+  +xs = P.attempt(t,w,r,ep,h,a,b,k,z,dest)
+  +ok = P.geometry(t,r,w,ep,a,b,z,k)
+  Equal.trans(P.Rows,attempt(True{},t,w,r,ep,h,a,b,k,z,dest),P.fold(~Unit,~P.Rows,~collect,Unit{},xs,[]),xs,
+    P.emitted(~Unit,~P.Rows,~collect,Unit{},ok,t,w,r,h,a,b,z,k,dest,[]),collected(xs))
 
 def gate(+inside: Bool, +w: Bool, color: Bool, dest: C.Cell) -> Bool:
   inside && (Bool.not(Bool.xor(w, color)) && C.target_ok(w, dest))
@@ -32,7 +48,11 @@ def attempted(+on: Bool, +t: B.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +a: 
     {P.dense(attempt(on, t, w, r, ep, h, a, b, k, z, B.at(t, b))) == F.attempt(on, B.expand(t), w, r, ep, h, a, b, k, z) : E.Rows}:
   match on:
     case False{}: {==}
-    case True{}: P.attempt_exact(t, w, r, ep, h, a, b, k, z)
+    case True{}:
+      +d = B.at(t,b)
+      %Equal.sym(P.Rows,attempt(on,t,w,r,ep,h,a,b,k,z,d),P.attempt(t,w,r,ep,h,a,b,k,z,d),pushed(t,w,r,ep,h,a,b,k,z,d)) :
+        {P.dense(_) == F.attempt(on,B.expand(t),w,r,ep,h,a,b,k,z) : E.Rows}
+      P.attempt_exact(t, w, r, ep, h, a, b, k, z)
 
 def tried(+on: Bool, +t: B.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +z: U32, +c: C.Cell) ->
     {P.dense(try_move(on, t, w, r, ep, h, a, b, z, c)) == F.choose_row(on, B.expand(t), w, r, ep, h, a, b, z, c) : E.Rows}:
@@ -65,7 +85,10 @@ def exact(+p: P.Position, +m: C.Move) ->
 def safe(+on: Bool, +t: B.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +k: C.KindOfMan, +z: U32, +dest: C.Cell) ->
     Prev.All(attempt(on, t, w, r, ep, h, a, b, k, z, dest)):
   match on:
-    case True{}: Prev.attempt(t, w, r, ep, h, a, b, k, z, dest)
+    case True{}:
+      %Equal.sym(P.Rows,attempt(on,t,w,r,ep,h,a,b,k,z,dest),P.attempt(t,w,r,ep,h,a,b,k,z,dest),pushed(t,w,r,ep,h,a,b,k,z,dest)) :
+        Prev.All(_)
+      Prev.attempt(t, w, r, ep, h, a, b, k, z, dest)
     case False{}: Unit{}
 
 def tried_safe(+on: Bool, +t: B.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +z: U32, +c: C.Cell) ->

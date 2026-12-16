@@ -1,4 +1,6 @@
 import Base
+import ./wave_files.bend as Files
+import ./paired_pawn_slices.bend as Pair
 import ../laws/laws.bend as L
 import ../laws/material.bend as Material
 import ../laws/move_rules.bend as C
@@ -14,15 +16,31 @@ import ./pawn_cache.bend as B
 import ./three_man_table.bend as Officer
 
 # Keep the four promotion tables in the output directory as the pawn slices
-# are added. The rook trie holds both the ordinary and castling-rights keys.
-def build(+pieces: List<&2, A.Piece>, +layouts: List<&2, I.Layout>, width: Nat) -> B.Book:
-  +officers = Pawn.singles(pieces, width, B.Empty{})
-  Pawn.collect(False{}, layouts, 13n, officers)
+# are added. The rook table holds both the ordinary and castling-rights keys.
+def prepare(+layouts: List<&2, I.Layout>) -> Pair.Mode:
+  Pair.prepare(Pair.enabled(Pair.depth(layouts)),13n)
+
+def prepared(+layouts: List<&2, I.Layout>) -> Pair.Certified(prepare(layouts)):
+  +n = Pair.depth(layouts)
+  Pair.certified(Pair.enabled(n),n,13n,{==})
+
+# Validate the pawn symmetries and solve the promotion tables in
+# parallel. The same move catalogue serves all larger pawn endings.
+def start(pieces: List<&2, A.Piece>, +layouts: List<&2, I.Layout>, width: Nat) -> Pair.Mode & B.Book:
+  +mode officers = prepare(layouts) Pawn.singles(pieces, width, B.Empty{})
+  (mode,Files.alone(mode,layouts,officers))
+
+def book(first: Pair.Mode & B.Book) -> B.Book:
+  (_,b) = first
+  b
+
+def build(pieces: List<&2, A.Piece>, layouts: List<&2, I.Layout>, width: Nat) -> B.Book:
+  book(start(pieces,layouts,width))
 
 def built(+pieces: List<&2, A.Piece>, +layouts: List<&2, I.Layout>, +width: Nat) -> B.Good(build(pieces, layouts, width)):
   +officers = Pawn.singles(pieces, width, B.Empty{})
   +ok = Pawn.singles_good(pieces, width, B.Empty{}, Unit{})
-  Pawn.collected(False{}, layouts, 13n, officers, ok)
+  Files.independent(prepare(layouts),layouts,officers,prepared(layouts),ok)
 
 def generate() -> B.Book: build(Plan.officers(), Plan.layouts(Plan.Lone{}), 24n)
 

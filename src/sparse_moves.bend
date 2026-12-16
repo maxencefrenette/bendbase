@@ -1,4 +1,6 @@
 import Base
+import ./bit_laws.bend as Bits
+import ./kvk_move.bend as Squares
 import ./ray_masks.bend as M
 import ./empty_target.bend as EmptyTarget
 import ./unpinned.bend as Pin
@@ -87,12 +89,16 @@ def castle_exact(+on: Bool, +t: B.Board, +r: U32, +w: Bool, +a: U32, +b: U32) ->
       %A.danger_exact(t, enemy, mid) : {castle(on, t, r, w, a, b) == home && own && path && Bool.not(A.danger(xs, enemy, a)) && Bool.not(_) : Bool}
       {==}
 
-def pawn_step(+t: B.Board, +w: Bool, +ep: U32, +a: U32, +b: U32) -> Bool:
-  +empty = C.vacant(B.at(t, b))
-  double = U32.is_eq(C.rank(a), C.choose(w, 1, 6)) && C.advance(w, a, b, 2)
-  (U32.is_eq(C.file(a), C.file(b)) && empty && (C.advance(w, a, b, 1) || Safety.line(double, t, a, b))) ||
+def double(+w: Bool, +a: U32, b: U32) -> Bool:
+  U32.is_eq(C.rank(a), C.choose(w, 1, 6)) && C.advance(w, a, b, 2)
+
+def legal_pawn(+w: Bool, ep: U32, +a: U32, +b: U32, +empty: Bool, path: Bool, adjacent: C.Cell) -> Bool:
+  (U32.is_eq(C.file(a), C.file(b)) && empty && (C.advance(w, a, b, 1) || path)) ||
     (A.attack([], w, C.Pawn{}, a, b) && (Bool.not(empty) || (U32.is_eq(b, ep) && U32.is_eq(C.rank(a), C.choose(w, 4, 3)) &&
-      C.owns(~C.is_pawn, Bool.not(w), B.at(t, C.beside(a, b))))))
+      C.owns(~C.is_pawn, Bool.not(w), adjacent))))
+
+def pawn_step(+t: B.Board, +w: Bool, +ep: U32, +a: U32, +b: U32) -> Bool:
+  legal_pawn(w,ep,a,b,C.vacant(B.at(t,b)),Safety.line(double(w,a,b),t,a,b),B.at(t,C.beside(a,b)))
 
 def pawn_exact(+t: B.Board, +w: Bool, +ep: U32, +a: U32, +b: U32) ->
     {pawn_step(t, w, ep, a, b) == C.pawn_step(B.expand(t), w, ep, a, b) : Bool}:
@@ -443,16 +449,18 @@ def push(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, +ctx: X, start: H.Cleare
 
 # A legal pawn move has one ordinary landing or four promotions, never
 # both. Check the board once and preserve the order of the reference fold.
-def landings(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, +ctx: X, +start: H.Cleared, last: Bool, +t: B.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +dest: C.Cell, acc: Y) -> Y:
+def endings(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, +ctx: X, +start: H.Cleared, last: Bool, +ok: Bool, +w: Bool, +r: U32, +h: Nat, +a: U32, +b: U32, +dest: C.Cell, acc: Y) -> Y:
   match last:
     case False{}:
-      emit(~X, ~Y, ~step, ctx, start, pawn_step(t, w, ep, a, b), w, r, h, a, b, 0, C.Pawn{}, dest, acc)
+      emit(~X, ~Y, ~step, ctx, start, ok, w, r, h, a, b, 0, C.Pawn{}, dest, acc)
     case True{}:
-      +ok = pawn_step(t, w, ep, a, b)
       n = emit(~X, ~Y, ~step, ctx, start, ok, w, r, h, a, b, 1, C.Pawn{}, dest, acc)
       d = emit(~X, ~Y, ~step, ctx, start, ok, w, r, h, a, b, 2, C.Pawn{}, dest, n)
       x = emit(~X, ~Y, ~step, ctx, start, ok, w, r, h, a, b, 3, C.Pawn{}, dest, d)
       emit(~X, ~Y, ~step, ctx, start, ok, w, r, h, a, b, 4, C.Pawn{}, dest, x)
+
+def landings(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, +ctx: X, +start: H.Cleared, last: Bool, +t: B.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +dest: C.Cell, acc: Y) -> Y:
+  endings(~X,~Y,~step,ctx,start,last,pawn_step(t,w,ep,a,b),w,r,h,a,b,dest,acc)
 
 def offer(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, +ctx: X, start: H.Cleared, on: Bool, +t: B.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +k: C.KindOfMan, +dest: C.Cell, acc: Y) -> Y:
   match on k:
@@ -517,6 +525,47 @@ def offered(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, +ctx: X, +on: Bool, +
     case True{} C.Bishop{}: extended(~X, ~Y, ~step, ctx, 1n, t, w, r, ep, h, a, b, k, dest, acc)
     case True{} C.Knight{}: extended(~X, ~Y, ~step, ctx, 1n, t, w, r, ep, h, a, b, k, dest, acc)
 
+# A quiet move that is already known to be legal can be consumed
+# before materializing its child. The consumer must agree with the
+# ordinary row fold for every landing, including captures.
+def rights(r: U32, removed: U32, a: U32, b: U32) -> U32:
+  U32.and(r,U32.not((removed .|. C.rook_bit(a) .|. C.rook_bit(b) : U32)))
+
+# Nearly every position in a material class has no rights. In that case
+# neither endpoint needs a rook-square lookup.
+def remaining(empty: Bool, r: U32, mask: U32, a: U32, b: U32) -> U32:
+  match empty:
+    case True{}: 0
+    case False{}: rights(r,mask,a,b)
+
+def remaining_exact(+empty: Bool, +r: U32, +mask: U32, +a: U32, +b: U32,
+    eq: {U32.is_eq(r,0) == empty : Bool}) ->
+    {remaining(empty,r,mask,a,b) == rights(r,mask,a,b) : U32}:
+  match empty:
+    case False{}: {==}
+    case True{}:
+      +v = U32.not((mask .|. C.rook_bit(a) .|. C.rook_bit(b) : U32))
+      %Equal.sym(U32,r,0,Squares.eq_u32(r,0,eq)) : {0 == U32.and(_,v) : U32}
+      Equal.sym(U32,U32.and(0,v),0,Bits.masked_zero(v))
+
+def landing(start: H.Cleared, +w: Bool, r: U32, h: Nat, a: U32, +b: U32, k: C.KindOfMan, dest: C.Cell) -> Row:
+  +zero = Bool.not(C.vacant(dest))
+  pos = H.land(start,b,C.Man{w,k})
+  Played{C.Step{a,b,0},Child{pos,Bool.not(w),r,64,C.next_clock(h,zero)},zero}
+
+def Land(-X: Data, -Y: Data) -> Type:
+  X -> H.Cleared -> Bool -> U32 -> Nat -> U32 -> U32 -> C.KindOfMan -> C.Cell -> Y -> Y
+
+def Agrees(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, ~land: Land(X,Y)) -> Type:
+  @+x:X -> @+start:H.Cleared -> @+w:Bool -> @+r:U32 -> @+h:Nat -> @+a:U32 -> @+b:U32 -> @+k:C.KindOfMan -> @+d:C.Cell -> @+t:Y ->
+    {land(x,start,w,r,h,a,b,k,d,t) == step(x,landing(start,w,r,h,a,b,k,d),t) : Y}
+
+def normal(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, x: X, start: H.Cleared, w: Bool, r: U32, h: Nat, a: U32, b: U32, k: C.KindOfMan, d: C.Cell, t: Y) -> Y:
+  step(x,landing(start,w,r,h,a,b,k,d),t)
+
+def by_row(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y) -> Agrees(~X,~Y,~step,~normal(~X,~Y,~step)):
+  +x => +start => +w => +r => +h => +a => +b => +k => +d => +t => {==}
+
 # With the source vacated a non-king officer cannot expose a new
 # attacker by landing. Test that condition once per moving officer.
 def officer(start: H.Cleared, +w: Bool, r: U32, h: Nat, +a: U32, +b: U32, k: C.KindOfMan, dest: C.Cell) -> Row:
@@ -531,19 +580,24 @@ def path(t: B.Board, k: C.KindOfMan, a: U32, b: U32, ray: Maybe<&2, M.Mask>, o: 
     case C.Knight{}: True{}
     case _: M.free(t, a, b, ray, o)
 
-def direct(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, ctx: X, start: H.Cleared, on: Bool, w: Bool, r: U32, h: Nat, a: U32, b: U32, k: C.KindOfMan, dest: C.Cell, acc: Y) -> Y:
+def direct(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, ~land: Land(X,Y), ctx: X, start: H.Cleared, on: Bool, w: Bool, +r: U32, h: Nat, +a: U32, +b: U32, k: C.KindOfMan, dest: C.Cell, acc: Y) -> Y:
   match on:
     case False{}: acc
-    case True{}: step(ctx, officer(start, w, r, h, a, b, k, dest), acc)
+    case True{}: land(ctx,start,w,remaining(U32.is_eq(r,0),r,0,a,b),h,a,b,k,dest,acc)
 
-def direct_exact(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, +ctx: X, +start: H.Cleared, +on: Bool, +w: Bool, +r: U32, +h: Nat, +a: U32, +b: U32, +k: C.KindOfMan, +dest: C.Cell, +acc: Y,
+def direct_exact(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, ~land: Land(X,Y), ~agrees: Agrees(~X,~Y,~step,~land), +ctx: X, +start: H.Cleared, +on: Bool, +w: Bool, +r: U32, +h: Nat, +a: U32, +b: U32, +k: C.KindOfMan, +dest: C.Cell, +acc: Y,
                  eq: {officer(start, w, r, h, a, b, k, dest) == make(start, w, r, h, a, b, 0, k, dest) : Row},
                  ok: {Check.safe(place(start, w, k, a, b, 0, dest), w) == True{} : Bool}) ->
-    {direct(~X, ~Y, ~step, ctx, start, on, w, r, h, a, b, k, dest, acc) == emit(~X, ~Y, ~step, ctx, start, on, w, r, h, a, b, 0, k, dest, acc) : Y}:
+    {direct(~X, ~Y, ~step, ~land, ctx, start, on, w, r, h, a, b, k, dest, acc) == emit(~X, ~Y, ~step, ctx, start, on, w, r, h, a, b, 0, k, dest, acc) : Y}:
   match on:
     case False{}: {==}
     case True{}:
       +row = make(start, w, r, h, a, b, 0, k, dest)
+      %Equal.sym(U32,remaining(U32.is_eq(r,0),r,0,a,b),rights(r,0,a,b),remaining_exact(U32.is_eq(r,0),r,0,a,b,{==})) :
+        {land(ctx,start,w,_,h,a,b,k,dest,acc) == include(~X, ~Y, ~step, ctx, row, w, acc) : Y}
+      %Equal.sym(Y,land(ctx,start,w,rights(r,0,a,b),h,a,b,k,dest,acc),step(ctx,officer(start,w,r,h,a,b,k,dest),acc),
+        agrees(ctx,start,w,rights(r,0,a,b),h,a,b,k,dest,acc)) :
+        {_ == include(~X, ~Y, ~step, ctx, row, w, acc) : Y}
       %Equal.sym(Row, officer(start, w, r, h, a, b, k, dest), row, eq) : {step(ctx, _, acc) == include(~X, ~Y, ~step, ctx, row, w, acc) : Y}
       %ok : {keep(~X, ~Y, ~step, ctx, _, row, acc) == include(~X, ~Y, ~step, ctx, row, w, acc) : Y}
       {==}
@@ -584,99 +638,105 @@ def royal_exact(+start: H.Cleared, +w: Bool, +r: U32, +h: Nat, +a: U32, +b: U32,
 
 # The attack summary overestimates enemy reach. Only possible attacks
 # need a second look at the position with the moving king in place.
-def try_step(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, ctx: X, quick: Bool, row: Row, w: Bool, acc: Y) -> Y:
+def try_step(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, ~land: Land(X,Y), ctx: X, quick: Bool, start: H.Cleared, +w: Bool, +r: U32, h: Nat, +a: U32, +b: U32, dest: C.Cell, acc: Y) -> Y:
   match quick:
-    case True{}: step(ctx, row, acc)
-    case False{}: include(~X, ~Y, ~step, ctx, row, w, acc)
+    case True{}: land(ctx,start,w,remaining(U32.is_eq(r,0),r,C.choose(w,3,12),a,b),h,a,b,C.King{},dest,acc)
+    case False{}: include(~X, ~Y, ~step, ctx, royal(start,w,r,h,a,b,dest), w, acc)
 
-def march(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, ctx: X, start: H.Cleared, wide: Bool, quick: Bool, t: B.Board, +w: Bool, +r: U32, ep: U32, h: Nat, +a: U32, +b: U32, dest: C.Cell, acc: Y) -> Y:
+def march(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, ~land: Land(X,Y), ctx: X, start: H.Cleared, wide: Bool, quick: Bool, t: B.Board, +w: Bool, +r: U32, ep: U32, h: Nat, +a: U32, +b: U32, dest: C.Cell, acc: Y) -> Y:
   match wide:
     case True{}: emit(~X, ~Y, ~step, ctx, start, geometry(t, r, w, ep, a, b, 0, C.King{}), w, r, h, a, b, 0, C.King{}, dest, acc)
-    case False{}: try_step(~X, ~Y, ~step, ctx, quick, royal(start, w, r, h, a, b, dest), w, acc)
+    case False{}: try_step(~X, ~Y, ~step, ~land, ctx, quick, start,w,r,h,a,b,dest,acc)
 
-def guarded(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, +ctx: X, +start: H.Cleared, +quick: Bool, +w: Bool, +r: U32, +h: Nat, +a: U32, +b: U32, +dest: C.Cell, +acc: Y,
+def guarded(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, ~land: Land(X,Y), ~agrees: Agrees(~X,~Y,~step,~land), +ctx: X, +start: H.Cleared, +quick: Bool, +w: Bool, +r: U32, +h: Nat, +a: U32, +b: U32, +dest: C.Cell, +acc: Y,
     +can: {Threats.clear(Threats.prepare(start, w, C.King{}), w, b) == quick : Bool}) ->
-    {try_step(~X, ~Y, ~step, ctx, quick, royal(start, w, r, h, a, b, dest), w, acc) ==
+    {try_step(~X, ~Y, ~step, ~land, ctx, quick, start,w,r,h,a,b,dest,acc) ==
      include(~X, ~Y, ~step, ctx, royal(start, w, r, h, a, b, dest), w, acc) : Y}:
   match quick:
     case False{}: {==}
     case True{}:
       +row = royal(start, w, r, h, a, b, dest)
       +free = Threats.cleared(start, w, b, can)
+      +mask = rights(r,C.choose(w,3,12),a,b)
+      +removed = C.choose(w,3,12)
+      %Equal.sym(U32,remaining(U32.is_eq(r,0),r,removed,a,b),mask,remaining_exact(U32.is_eq(r,0),r,removed,a,b,{==})) :
+        {land(ctx,start,w,_,h,a,b,C.King{},dest,acc) == include(~X, ~Y, ~step, ctx, row, w, acc) : Y}
+      %Equal.sym(Y,land(ctx,start,w,mask,h,a,b,C.King{},dest,acc),step(ctx,row,acc),agrees(ctx,start,w,mask,h,a,b,C.King{},dest,acc)) :
+        {_ == include(~X, ~Y, ~step, ctx, row, w, acc) : Y}
       %Pin.king(start, w, b, Threats.sole(start, w, b, can), free) :
         {keep(~X, ~Y, ~step, ctx, _, row, acc) == include(~X, ~Y, ~step, ctx, row, w, acc) : Y}
       {==}
 
-def marched(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, +ctx: X, +start: H.Cleared, +wide: Bool, +t: B.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +dest: C.Cell, +acc: Y,
+def marched(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, ~land: Land(X,Y), ~agrees: Agrees(~X,~Y,~step,~land), +ctx: X, +start: H.Cleared, +wide: Bool, +t: B.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +dest: C.Cell, +acc: Y,
     +normal: {U32.is_eq(C.delta(C.file(a), C.file(b)), 2) == wide : Bool}, geom: {shape(w, r, a, b, C.King{}) == True{} : Bool}) ->
-    {march(~X, ~Y, ~step, ctx, start, wide, Threats.clear(Threats.prepare(start, w, C.King{}), w, b), t, w, r, ep, h, a, b, dest, acc) ==
+    {march(~X, ~Y, ~step, ~land, ctx, start, wide, Threats.clear(Threats.prepare(start, w, C.King{}), w, b), t, w, r, ep, h, a, b, dest, acc) ==
      emit(~X, ~Y, ~step, ctx, start, geometry(t, r, w, ep, a, b, 0, C.King{}), w, r, h, a, b, 0, C.King{}, dest, acc) : Y}:
   match wide:
     case True{}: {==}
     case False{}:
       +row = royal(start, w, r, h, a, b, dest)
       +quick = Threats.clear(Threats.prepare(start, w, C.King{}), w, b)
-      +result = try_step(~X, ~Y, ~step, ctx, quick, row, w, acc)
+      +result = try_step(~X, ~Y, ~step, ~land, ctx, quick, start,w,r,h,a,b,dest,acc)
       +legal = geometry(t, r, w, ep, a, b, 0, C.King{})
       %Equal.sym(Bool, legal, True{}, Equal.trans(Bool, legal, shape(w, r, a, b, C.King{}), True{}, ordinary(t, w, r, ep, a, b, normal), geom)) :
         {result == emit(~X, ~Y, ~step, ctx, start, _, w, r, h, a, b, 0, C.King{}, dest, acc) : Y}
       %royal_exact(start, w, r, h, a, b, dest, normal) :
         {result == include(~X, ~Y, ~step, ctx, _, w, acc) : Y}
-      guarded(~X, ~Y, ~step, ctx, start, quick, w, r, h, a, b, dest, acc, {==})
+      guarded(~X, ~Y, ~step, ~land, ~agrees, ctx, start, quick, w, r, h, a, b, dest, acc, {==})
 
-def send(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, ctx: X, +start: H.Cleared, free: Bool, threat: Threats.Threat, ray: Maybe<&2, M.Mask>, o: M.Occupancy, on: Bool, t: B.Board, +w: Bool, +r: U32, ep: U32, h: Nat, +a: U32, +b: U32, +k: C.KindOfMan, dest: C.Cell, acc: Y) -> Y:
+def send(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, ~land: Land(X,Y), ctx: X, +start: H.Cleared, free: Bool, threat: Threats.Threat, ray: Maybe<&2, M.Mask>, o: M.Occupancy, on: Bool, t: B.Board, +w: Bool, +r: U32, ep: U32, h: Nat, +a: U32, +b: U32, +k: C.KindOfMan, dest: C.Cell, acc: Y) -> Y:
   match free on k:
     case False{} _ _: offer(~X, ~Y, ~step, ctx, start, on, t, w, r, ep, h, a, b, k, dest, acc)
     case True{} False{} _: acc
     case True{} True{} C.King{}:
-      march(~X, ~Y, ~step, ctx, start, U32.is_eq(C.delta(C.file(a), C.file(b)), 2), Threats.clear(threat, w, b), t, w, r, ep, h, a, b, dest, acc)
-    case True{} True{} _: direct(~X, ~Y, ~step, ctx, start, path(t, k, a, b, ray, o), w, r, h, a, b, k, dest, acc)
+      march(~X, ~Y, ~step, ~land, ctx, start, U32.is_eq(C.delta(C.file(a), C.file(b)), 2), Threats.clear(threat, w, b), t, w, r, ep, h, a, b, dest, acc)
+    case True{} True{} _: direct(~X, ~Y, ~step, ~land, ctx, start, path(t, k, a, b, ray, o), w, r, h, a, b, k, dest, acc)
 
-def sent(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, +ctx: X, +start: H.Cleared, +free: Bool, +on: Bool, +t: B.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +k: C.KindOfMan, +dest: C.Cell, +acc: Y, ok: {Pin.free(start, w, k) == free : Bool},
+def sent(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, ~land: Land(X,Y), ~agrees: Agrees(~X,~Y,~step,~land), +ctx: X, +start: H.Cleared, +free: Bool, +on: Bool, +t: B.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +a: U32, +b: U32, +k: C.KindOfMan, +dest: C.Cell, +acc: Y, ok: {Pin.free(start, w, k) == free : Bool},
          geom: {shape(w, r, a, b, k) == True{} : Bool}) ->
-    {send(~X, ~Y, ~step, ctx, start, free, Threats.prepare(start, w, k), Targets.ray(Targets.rule(w, r, k), a, b), M.occupied(t), on, t, w, r, ep, h, a, b, k, dest, acc) == offer(~X, ~Y, ~step, ctx, start, on, t, w, r, ep, h, a, b, k, dest, acc) : Y}:
+    {send(~X, ~Y, ~step, ~land, ctx, start, free, Threats.prepare(start, w, k), Targets.ray(Targets.rule(w, r, k), a, b), M.occupied(t), on, t, w, r, ep, h, a, b, k, dest, acc) == offer(~X, ~Y, ~step, ctx, start, on, t, w, r, ep, h, a, b, k, dest, acc) : Y}:
   match free on k:
     case False{} _ _: {==}
     case True{} False{} _: {==}
-    case True{} True{} C.Pawn{}: Empty.absurd({send(~X, ~Y, ~step, ctx, start, free, Threats.prepare(start, w, k), Targets.ray(Targets.rule(w, r, k), a, b), M.occupied(t), on, t, w, r, ep, h, a, b, k, dest, acc) == offer(~X, ~Y, ~step, ctx, start, on, t, w, r, ep, h, a, b, k, dest, acc) : Y}, Move.absurd_bool(ok))
+    case True{} True{} C.Pawn{}: Empty.absurd({send(~X, ~Y, ~step, ~land, ctx, start, free, Threats.prepare(start, w, k), Targets.ray(Targets.rule(w, r, k), a, b), M.occupied(t), on, t, w, r, ep, h, a, b, k, dest, acc) == offer(~X, ~Y, ~step, ctx, start, on, t, w, r, ep, h, a, b, k, dest, acc) : Y}, Move.absurd_bool(ok))
     case True{} True{} C.King{}:
-      marched(~X, ~Y, ~step, ctx, start, U32.is_eq(C.delta(C.file(a), C.file(b)), 2), t, w, r, ep, h, a, b, dest, acc, {==}, geom)
+      marched(~X, ~Y, ~step, ~land, ~agrees, ctx, start, U32.is_eq(C.delta(C.file(a), C.file(b)), 2), t, w, r, ep, h, a, b, dest, acc, {==}, geom)
     case True{} True{} C.Queen{}:
       %Equal.sym(Bool, M.free(t, a, b, M.hint(Targets.limit(a), a, b), M.occupied(t)), Safety.line(True{}, t, a, b), M.exact(Targets.limit(a), a, b, t, Targets.limit_exact(a))) :
-        {direct(~X, ~Y, ~step, ctx, start, _, w, r, h, a, b, k, dest, acc) == push(~X, ~Y, ~step, ctx, start, t, w, r, ep, h, a, b, k, 0, dest, acc) : Y}
-      %geom : {direct(~X, ~Y, ~step, ctx, start, Safety.line(_, t, a, b), w, r, h, a, b, k, dest, acc) == push(~X, ~Y, ~step, ctx, start, t, w, r, ep, h, a, b, k, 0, dest, acc) : Y}
-      direct_exact(~X, ~Y, ~step, ctx, start, geometry(t, r, w, ep, a, b, 0, k), w, r, h, a, b, k, dest, acc, {==}, Pin.safe(start, w, k, b, {==}, ok))
+        {direct(~X, ~Y, ~step, ~land, ctx, start, _, w, r, h, a, b, k, dest, acc) == push(~X, ~Y, ~step, ctx, start, t, w, r, ep, h, a, b, k, 0, dest, acc) : Y}
+      %geom : {direct(~X, ~Y, ~step, ~land, ctx, start, Safety.line(_, t, a, b), w, r, h, a, b, k, dest, acc) == push(~X, ~Y, ~step, ctx, start, t, w, r, ep, h, a, b, k, 0, dest, acc) : Y}
+      direct_exact(~X, ~Y, ~step, ~land, ~agrees, ctx, start, geometry(t, r, w, ep, a, b, 0, k), w, r, h, a, b, k, dest, acc, {==}, Pin.safe(start, w, k, b, {==}, ok))
     case True{} True{} C.Rook{}:
       %Equal.sym(Bool, M.free(t, a, b, M.hint(Targets.limit(a), a, b), M.occupied(t)), Safety.line(True{}, t, a, b), M.exact(Targets.limit(a), a, b, t, Targets.limit_exact(a))) :
-        {direct(~X, ~Y, ~step, ctx, start, _, w, r, h, a, b, k, dest, acc) == push(~X, ~Y, ~step, ctx, start, t, w, r, ep, h, a, b, k, 0, dest, acc) : Y}
-      %geom : {direct(~X, ~Y, ~step, ctx, start, Safety.line(_, t, a, b), w, r, h, a, b, k, dest, acc) == push(~X, ~Y, ~step, ctx, start, t, w, r, ep, h, a, b, k, 0, dest, acc) : Y}
-      direct_exact(~X, ~Y, ~step, ctx, start, geometry(t, r, w, ep, a, b, 0, k), w, r, h, a, b, k, dest, acc, {==}, Pin.safe(start, w, k, b, {==}, ok))
+        {direct(~X, ~Y, ~step, ~land, ctx, start, _, w, r, h, a, b, k, dest, acc) == push(~X, ~Y, ~step, ctx, start, t, w, r, ep, h, a, b, k, 0, dest, acc) : Y}
+      %geom : {direct(~X, ~Y, ~step, ~land, ctx, start, Safety.line(_, t, a, b), w, r, h, a, b, k, dest, acc) == push(~X, ~Y, ~step, ctx, start, t, w, r, ep, h, a, b, k, 0, dest, acc) : Y}
+      direct_exact(~X, ~Y, ~step, ~land, ~agrees, ctx, start, geometry(t, r, w, ep, a, b, 0, k), w, r, h, a, b, k, dest, acc, {==}, Pin.safe(start, w, k, b, {==}, ok))
     case True{} True{} C.Bishop{}:
       %Equal.sym(Bool, M.free(t, a, b, M.hint(Targets.limit(a), a, b), M.occupied(t)), Safety.line(True{}, t, a, b), M.exact(Targets.limit(a), a, b, t, Targets.limit_exact(a))) :
-        {direct(~X, ~Y, ~step, ctx, start, _, w, r, h, a, b, k, dest, acc) == push(~X, ~Y, ~step, ctx, start, t, w, r, ep, h, a, b, k, 0, dest, acc) : Y}
-      %geom : {direct(~X, ~Y, ~step, ctx, start, Safety.line(_, t, a, b), w, r, h, a, b, k, dest, acc) == push(~X, ~Y, ~step, ctx, start, t, w, r, ep, h, a, b, k, 0, dest, acc) : Y}
-      direct_exact(~X, ~Y, ~step, ctx, start, geometry(t, r, w, ep, a, b, 0, k), w, r, h, a, b, k, dest, acc, {==}, Pin.safe(start, w, k, b, {==}, ok))
+        {direct(~X, ~Y, ~step, ~land, ctx, start, _, w, r, h, a, b, k, dest, acc) == push(~X, ~Y, ~step, ctx, start, t, w, r, ep, h, a, b, k, 0, dest, acc) : Y}
+      %geom : {direct(~X, ~Y, ~step, ~land, ctx, start, Safety.line(_, t, a, b), w, r, h, a, b, k, dest, acc) == push(~X, ~Y, ~step, ctx, start, t, w, r, ep, h, a, b, k, 0, dest, acc) : Y}
+      direct_exact(~X, ~Y, ~step, ~land, ~agrees, ctx, start, geometry(t, r, w, ep, a, b, 0, k), w, r, h, a, b, k, dest, acc, {==}, Pin.safe(start, w, k, b, {==}, ok))
     case True{} True{} C.Knight{}:
-      %geom : {direct(~X, ~Y, ~step, ctx, start, _, w, r, h, a, b, k, dest, acc) == push(~X, ~Y, ~step, ctx, start, t, w, r, ep, h, a, b, k, 0, dest, acc) : Y}
-      direct_exact(~X, ~Y, ~step, ctx, start, geometry(t, r, w, ep, a, b, 0, k), w, r, h, a, b, k, dest, acc, {==}, Pin.safe(start, w, k, b, {==}, ok))
+      %geom : {direct(~X, ~Y, ~step, ~land, ctx, start, _, w, r, h, a, b, k, dest, acc) == push(~X, ~Y, ~step, ctx, start, t, w, r, ep, h, a, b, k, 0, dest, acc) : Y}
+      direct_exact(~X, ~Y, ~step, ~land, ~agrees, ctx, start, geometry(t, r, w, ep, a, b, 0, k), w, r, h, a, b, k, dest, acc, {==}, Pin.safe(start, w, k, b, {==}, ok))
 
-def walk(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, +ctx: X, +start: H.Cleared, +free: Bool, +threat: Threats.Threat, +o: M.Occupancy, bs: Targets.Squares, +t: B.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +a: U32, +color: Bool, +k: C.KindOfMan, acc: Y) -> Y:
+def walk(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, ~land: Land(X,Y), +ctx: X, +start: H.Cleared, +free: Bool, +threat: Threats.Threat, +o: M.Occupancy, bs: Targets.Squares, +t: B.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +a: U32, +color: Bool, +k: C.KindOfMan, acc: Y) -> Y:
   match bs:
-    case Nil{}: acc
-    case Targets.Aim{+b, ray} <> rest:
-      +dest = EmptyTarget.read(t, b, o)
+    case Targets.End{}: acc
+    case Targets.Aim{+b, mask, ray, rest}:
+      +dest = EmptyTarget.choose(EmptyTarget.masked(mask,b,o),t,b)
       on = (U32.is_lt(a, 64) && U32.is_lt(b, 64)) && (Bool.not(Bool.xor(w, color)) && C.target_ok(w, dest))
-      walk(~X, ~Y, ~step, ctx, start, free, threat, o, rest, t, w, r, ep, h, a, color, k, send(~X, ~Y, ~step, ctx, start, free, threat, ray, o, on, t, w, r, ep, h, a, b, k, dest, acc))
+      walk(~X, ~Y, ~step, ~land, ctx, start, free, threat, o, rest, t, w, r, ep, h, a, color, k, send(~X, ~Y, ~step, ~land, ctx, start, free, threat, ray, o, on, t, w, r, ep, h, a, b, k, dest, acc))
 
-def visit(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, +ctx: X, o: M.Occupancy, bs: Targets.Squares, +t: B.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +a: U32, +color: Bool, +k: C.KindOfMan, acc: Y) -> Y:
+def visit(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, ~land: Land(X,Y), +ctx: X, o: M.Occupancy, bs: Targets.Squares, +t: B.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +a: U32, +color: Bool, +k: C.KindOfMan, acc: Y) -> Y:
   +start = H.lift(t, a)
   +free = Pin.free(start, w, k)
-  walk(~X, ~Y, ~step, ctx, start, free, Threats.prepare(start, w, k), o, bs, t, w, r, ep, h, a, color, k, acc)
+  walk(~X, ~Y, ~step, ~land, ctx, start, free, Threats.prepare(start, w, k), o, bs, t, w, r, ep, h, a, color, k, acc)
 
-def visit_step(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, +ctx: X, +bs: Targets.Squares, +t: B.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +a: U32, +color: Bool, +k: C.KindOfMan, +b: U32, +acc: Y, +keep: Bool,
+def visit_step(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, ~land: Land(X,Y), ~agrees: Agrees(~X,~Y,~step,~land), +ctx: X, +bs: Targets.Squares, +t: B.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +a: U32, +color: Bool, +k: C.KindOfMan, +b: U32, +acc: Y, +keep: Bool,
     eq: {shape(w, r, a, b, k) == keep : Bool}) ->
-    {visit(~X, ~Y, ~step, ctx, M.occupied(t), Targets.prepend(Targets.rule(w, r, k), a, b, bs, keep), t, w, r, ep, h, a, color, k, acc) ==
-      visit(~X, ~Y, ~step, ctx, M.occupied(t), bs, t, w, r, ep, h, a, color, k, fold(~X, ~Y, ~step, ctx, target((U32.is_lt(a, 64) && U32.is_lt(b, 64)) && (Bool.not(Bool.xor(w, color)) && C.target_ok(w, B.at(t, b))), t, w, r, ep, h, a, b, k, B.at(t, b)), acc)) : Y}:
+    {visit(~X, ~Y, ~step, ~land, ctx, M.occupied(t), Targets.prepend(Targets.rule(w, r, k), a, b, bs, keep), t, w, r, ep, h, a, color, k, acc) ==
+      visit(~X, ~Y, ~step, ~land, ctx, M.occupied(t), bs, t, w, r, ep, h, a, color, k, fold(~X, ~Y, ~step, ctx, target((U32.is_lt(a, 64) && U32.is_lt(b, 64)) && (Bool.not(Bool.xor(w, color)) && C.target_ok(w, B.at(t, b))), t, w, r, ep, h, a, b, k, B.at(t, b)), acc)) : Y}:
   match keep:
     case True{}:
       +dest = B.at(t, b)
@@ -685,26 +745,26 @@ def visit_step(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, +ctx: X, +bs: Targ
       +free = Pin.free(start, w, k)
       +o = M.occupied(t)
       %Equal.sym(C.Cell, EmptyTarget.read(t, b, o), dest, EmptyTarget.exact(t, b)) :
-        {visit(~X, ~Y, ~step, ctx, M.occupied(t), bs, t, w, r, ep, h, a, color, k,
-          send(~X, ~Y, ~step, ctx, start, free, Threats.prepare(start, w, k), Targets.ray(Targets.rule(w, r, k), a, b), o,
+        {visit(~X, ~Y, ~step, ~land, ctx, M.occupied(t), bs, t, w, r, ep, h, a, color, k,
+          send(~X, ~Y, ~step, ~land, ctx, start, free, Threats.prepare(start, w, k), Targets.ray(Targets.rule(w, r, k), a, b), o,
             (U32.is_lt(a, 64) && U32.is_lt(b, 64)) && (Bool.not(Bool.xor(w, color)) && C.target_ok(w, _)), t, w, r, ep, h, a, b, k, _, acc)) ==
-         visit(~X, ~Y, ~step, ctx, M.occupied(t), bs, t, w, r, ep, h, a, color, k, fold(~X, ~Y, ~step, ctx, target(on, t, w, r, ep, h, a, b, k, dest), acc)) : Y}
-      %Equal.sym(Y, send(~X, ~Y, ~step, ctx, start, free, Threats.prepare(start, w, k), Targets.ray(Targets.rule(w, r, k), a, b), M.occupied(t), on, t, w, r, ep, h, a, b, k, dest, acc), offer(~X, ~Y, ~step, ctx, start, on, t, w, r, ep, h, a, b, k, dest, acc),
-        sent(~X, ~Y, ~step, ctx, start, free, on, t, w, r, ep, h, a, b, k, dest, acc, {==}, eq)) :
-        {visit(~X, ~Y, ~step, ctx, M.occupied(t), bs, t, w, r, ep, h, a, color, k, _) ==
-         visit(~X, ~Y, ~step, ctx, M.occupied(t), bs, t, w, r, ep, h, a, color, k, fold(~X, ~Y, ~step, ctx, target(on, t, w, r, ep, h, a, b, k, dest), acc)) : Y}
-      Equal.cong(Y, Y, v => visit(~X, ~Y, ~step, ctx, M.occupied(t), bs, t, w, r, ep, h, a, color, k, v), offer(~X, ~Y, ~step, ctx, H.lift(t, a), on, t, w, r, ep, h, a, b, k, dest, acc),
+         visit(~X, ~Y, ~step, ~land, ctx, M.occupied(t), bs, t, w, r, ep, h, a, color, k, fold(~X, ~Y, ~step, ctx, target(on, t, w, r, ep, h, a, b, k, dest), acc)) : Y}
+      %Equal.sym(Y, send(~X, ~Y, ~step, ~land, ctx, start, free, Threats.prepare(start, w, k), Targets.ray(Targets.rule(w, r, k), a, b), M.occupied(t), on, t, w, r, ep, h, a, b, k, dest, acc), offer(~X, ~Y, ~step, ctx, start, on, t, w, r, ep, h, a, b, k, dest, acc),
+        sent(~X, ~Y, ~step, ~land, ~agrees, ctx, start, free, on, t, w, r, ep, h, a, b, k, dest, acc, {==}, eq)) :
+        {visit(~X, ~Y, ~step, ~land, ctx, M.occupied(t), bs, t, w, r, ep, h, a, color, k, _) ==
+         visit(~X, ~Y, ~step, ~land, ctx, M.occupied(t), bs, t, w, r, ep, h, a, color, k, fold(~X, ~Y, ~step, ctx, target(on, t, w, r, ep, h, a, b, k, dest), acc)) : Y}
+      Equal.cong(Y, Y, v => visit(~X, ~Y, ~step, ~land, ctx, M.occupied(t), bs, t, w, r, ep, h, a, color, k, v), offer(~X, ~Y, ~step, ctx, H.lift(t, a), on, t, w, r, ep, h, a, b, k, dest, acc),
         fold(~X, ~Y, ~step, ctx, target(on, t, w, r, ep, h, a, b, k, dest), acc), offered(~X, ~Y, ~step, ctx, on, t, w, r, ep, h, a, b, k, dest, acc))
     case False{}:
       +dest = B.at(t, b)
       +on = (U32.is_lt(a, 64) && U32.is_lt(b, 64)) && (Bool.not(Bool.xor(w, color)) && C.target_ok(w, dest))
       %Equal.sym(Rows, target(on, t, w, r, ep, h, a, b, k, dest), [], no_target(on, t, w, r, ep, h, a, b, k, dest, eq)) :
-        {visit(~X, ~Y, ~step, ctx, M.occupied(t), bs, t, w, r, ep, h, a, color, k, acc) == visit(~X, ~Y, ~step, ctx, M.occupied(t), bs, t, w, r, ep, h, a, color, k, fold(~X, ~Y, ~step, ctx, _, acc)) : Y}
+        {visit(~X, ~Y, ~step, ~land, ctx, M.occupied(t), bs, t, w, r, ep, h, a, color, k, acc) == visit(~X, ~Y, ~step, ~land, ctx, M.occupied(t), bs, t, w, r, ep, h, a, color, k, fold(~X, ~Y, ~step, ctx, _, acc)) : Y}
       {==}
 
-def visited(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, +ctx: X, +n: Nat, +w: Bool, +r: U32, +a: U32, +k: C.KindOfMan, +bs: Targets.Squares, +t: B.Board, +ep: U32, +h: Nat, +color: Bool, +tail: Y) ->
-    {visit(~X, ~Y, ~step, ctx, M.occupied(t), candidates(n, w, r, a, k, bs), t, w, r, ep, h, a, color, k, tail) ==
-      visit(~X, ~Y, ~step, ctx, M.occupied(t), bs, t, w, r, ep, h, a, color, k, fold(~X, ~Y, ~step, ctx, dests(n, t, w, r, ep, h, a, color, k), tail)) : Y}:
+def visited(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, ~land: Land(X,Y), ~agrees: Agrees(~X,~Y,~step,~land), +ctx: X, +n: Nat, +w: Bool, +r: U32, +a: U32, +k: C.KindOfMan, +bs: Targets.Squares, +t: B.Board, +ep: U32, +h: Nat, +color: Bool, +tail: Y) ->
+    {visit(~X, ~Y, ~step, ~land, ctx, M.occupied(t), candidates(n, w, r, a, k, bs), t, w, r, ep, h, a, color, k, tail) ==
+      visit(~X, ~Y, ~step, ~land, ctx, M.occupied(t), bs, t, w, r, ep, h, a, color, k, fold(~X, ~Y, ~step, ctx, dests(n, t, w, r, ep, h, a, color, k), tail)) : Y}:
   match n:
     case 0n: {==}
     case 1n++i:
@@ -716,60 +776,60 @@ def visited(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, +ctx: X, +n: Nat, +w:
       +q = target(on, t, w, r, ep, h, a, b, k, dest)
       +prev = dests(i, t, w, r, ep, h, a, color, k)
       +acc = fold(~X, ~Y, ~step, ctx, prev, tail)
-      %assoc(~X, ~Y, ~step, ctx, q, prev, tail) : {visit(~X, ~Y, ~step, ctx, M.occupied(t), candidates(i, w, r, a, k, more), t, w, r, ep, h, a, color, k, tail) ==
-        visit(~X, ~Y, ~step, ctx, M.occupied(t), bs, t, w, r, ep, h, a, color, k, _) : Y}
-      Equal.trans(Y, visit(~X, ~Y, ~step, ctx, M.occupied(t), candidates(i, w, r, a, k, more), t, w, r, ep, h, a, color, k, tail),
-        visit(~X, ~Y, ~step, ctx, M.occupied(t), more, t, w, r, ep, h, a, color, k, acc), visit(~X, ~Y, ~step, ctx, M.occupied(t), bs, t, w, r, ep, h, a, color, k, fold(~X, ~Y, ~step, ctx, q, acc)),
-        visited(~X, ~Y, ~step, ctx, i, w, r, a, k, more, t, ep, h, color, tail), visit_step(~X, ~Y, ~step, ctx, bs, t, w, r, ep, h, a, color, k, b, acc, ok, {==}))
+      %assoc(~X, ~Y, ~step, ctx, q, prev, tail) : {visit(~X, ~Y, ~step, ~land, ctx, M.occupied(t), candidates(i, w, r, a, k, more), t, w, r, ep, h, a, color, k, tail) ==
+        visit(~X, ~Y, ~step, ~land, ctx, M.occupied(t), bs, t, w, r, ep, h, a, color, k, _) : Y}
+      Equal.trans(Y, visit(~X, ~Y, ~step, ~land, ctx, M.occupied(t), candidates(i, w, r, a, k, more), t, w, r, ep, h, a, color, k, tail),
+        visit(~X, ~Y, ~step, ~land, ctx, M.occupied(t), more, t, w, r, ep, h, a, color, k, acc), visit(~X, ~Y, ~step, ~land, ctx, M.occupied(t), bs, t, w, r, ep, h, a, color, k, fold(~X, ~Y, ~step, ctx, q, acc)),
+        visited(~X, ~Y, ~step, ~land, ~agrees, ctx, i, w, r, a, k, more, t, ep, h, color, tail), visit_step(~X, ~Y, ~step, ~land, ~agrees, ctx, bs, t, w, r, ep, h, a, color, k, b, acc, ok, {==}))
 
 type Input<-X: Data> is Data:
   Source{ctx: X, occupied: M.Occupancy, board: B.Board, w: Bool, r: U32, ep: U32, h: Nat, a: U32, color: Bool, k: C.KindOfMan}
 
-def apply(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, input: Input<X>, bs: Targets.Squares, acc: Y) -> Y:
+def apply(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, ~land: Land(X,Y), input: Input<X>, bs: Targets.Squares, acc: Y) -> Y:
   match input:
-    case Source{ctx, o, t, w, r, ep, h, a, color, k}: visit(~X, ~Y, ~step, ctx, o, bs, t, w, r, ep, h, a, color, k, acc)
+    case Source{ctx, o, t, w, r, ep, h, a, color, k}: visit(~X, ~Y, ~step, ~land, ctx, o, bs, t, w, r, ep, h, a, color, k, acc)
 
-def scan_from(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, +ctx: X, o: M.Occupancy, book: Targets.Table, n: Nat, on: Bool, t: B.Board, +w: Bool, +r: U32, ep: U32, h: Nat, +a: U32, color: Bool, +k: C.KindOfMan, tail: Y) -> Y:
+def scan_from(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, ~land: Land(X,Y), +ctx: X, o: M.Occupancy, book: Targets.Table, n: Nat, on: Bool, t: B.Board, +w: Bool, +r: U32, ep: U32, h: Nat, +a: U32, color: Bool, +k: C.KindOfMan, tail: Y) -> Y:
   match on:
     case False{}: tail
     case True{}:
-      Targets.seek(~Input<X>, ~Y, ~(x => bs => v => apply(~X, ~Y, ~step, x, bs, v)), Source{ctx, o, t, w, r, ep, h, a, color, k}, book, n, Targets.rule(w, r, k), a, a, Targets.odd(a), tail)
+      Targets.seek(~Input<X>, ~Y, ~(x => bs => v => apply(~X, ~Y, ~step, ~land, x, bs, v)), Source{ctx, o, t, w, r, ep, h, a, color, k}, book, n, Targets.rule(w, r, k), a, a, Targets.lane(a), tail)
 
-def scan_exact(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, +ctx: X, +book: Targets.Table, +n: Nat, +on: Bool, +t: B.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +a: U32, +color: Bool, +k: C.KindOfMan, +tail: Rows, +acc: Y, good: Targets.Good(n, book)) ->
-    {scan_from(~X, ~Y, ~step, ctx, M.occupied(t), book, n, on, t, w, r, ep, h, a, color, k, fold(~X, ~Y, ~step, ctx, tail, acc)) ==
+def scan_exact(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, ~land: Land(X,Y), ~agrees: Agrees(~X,~Y,~step,~land), +ctx: X, +book: Targets.Table, +n: Nat, +on: Bool, +t: B.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +a: U32, +color: Bool, +k: C.KindOfMan, +tail: Rows, +acc: Y, good: Targets.Good(n, book)) ->
+    {scan_from(~X, ~Y, ~step, ~land, ctx, M.occupied(t), book, n, on, t, w, r, ep, h, a, color, k, fold(~X, ~Y, ~step, ctx, tail, acc)) ==
      fold(~X, ~Y, ~step, ctx, own(n, on, t, w, r, ep, h, a, color, k, tail), acc) : Y}:
   match on:
     case False{}: {==}
     case True{}:
       +q = dests(n, t, w, r, ep, h, a, color, k)
       %assoc(~X, ~Y, ~step, ctx, q, tail, acc) :
-        {scan_from(~X, ~Y, ~step, ctx, M.occupied(t), book, n, True{}, t, w, r, ep, h, a, color, k, fold(~X, ~Y, ~step, ctx, tail, acc)) == _ : Y}
+        {scan_from(~X, ~Y, ~step, ~land, ctx, M.occupied(t), book, n, True{}, t, w, r, ep, h, a, color, k, fold(~X, ~Y, ~step, ctx, tail, acc)) == _ : Y}
       +rule = Targets.rule(w, r, k)
       +v = fold(~X, ~Y, ~step, ctx, tail, acc)
       +src = {Source{ctx, M.occupied(t), t, w, r, ep, h, a, color, k} : Input<X>}
       Equal.trans(Y,
-        scan_from(~X, ~Y, ~step, ctx, M.occupied(t), book, n, True{}, t, w, r, ep, h, a, color, k, v),
-        visit(~X, ~Y, ~step, ctx, M.occupied(t), candidates(n, w, r, a, k, []), t, w, r, ep, h, a, color, k, v),
+        scan_from(~X, ~Y, ~step, ~land, ctx, M.occupied(t), book, n, True{}, t, w, r, ep, h, a, color, k, v),
+        visit(~X, ~Y, ~step, ~land, ctx, M.occupied(t), candidates(n, w, r, a, k, Targets.End{}), t, w, r, ep, h, a, color, k, v),
         fold(~X, ~Y, ~step, ctx, q, v),
-        Targets.sought(~Input<X>, ~Y, ~(x => bs => y => apply(~X, ~Y, ~step, x, bs, y)), src, book, n, rule, a, a, Targets.odd(a), v, good),
-        visited(~X, ~Y, ~step, ctx, n, w, r, a, k, [], t, ep, h, color, v))
+        Targets.sought(~Input<X>, ~Y, ~(x => bs => y => apply(~X, ~Y, ~step, ~land, x, bs, y)), src, book, n, rule, a, a, Targets.lane(a), v, good),
+        visited(~X, ~Y, ~step, ~land, ~agrees, ctx, n, w, r, a, k, Targets.End{}, t, ep, h, color, v))
 
 # The law emits rows from high squares to low ones. A fold starts
 # at the tail, so a forward pass over the sparse board visits the
 # sources in exactly the order needed by the accumulator.
-def sweep(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, +ctx: X, +o: M.Occupancy, +book: Targets.Table, cells: B.Board, n: Nat, +a: U32,
+def sweep(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, ~land: Land(X,Y), +ctx: X, +o: M.Occupancy, +book: Targets.Table, cells: B.Board, n: Nat, +a: U32,
           +t: B.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, acc: Y) -> Y:
   match cells n:
     case B.End{_} _: acc
     case B.Occupied{_, _, _, _} 0n: acc
     case B.Occupied{_, +color, k, +rest} 1n++j:
       +d = B.gap(rest)
-      next = scan_from(~X, ~Y, ~step, ctx, o, book, 64n, Bool.not(Bool.xor(w, color)), t, w, r, ep, h, a, color, k, acc)
-      sweep(~X, ~Y, ~step, ctx, o, book, rest, Nat.sub(j, d), S.offset(Nat.min(j, d), U32.inc(a)), t, w, r, ep, h, next)
+      next = scan_from(~X, ~Y, ~step, ~land, ctx, o, book, 64n, Bool.not(Bool.xor(w, color)), t, w, r, ep, h, a, color, k, acc)
+      sweep(~X, ~Y, ~step, ~land, ctx, o, book, rest, Nat.sub(j, d), S.offset(Nat.min(j, d), U32.inc(a)), t, w, r, ep, h, next)
 
-def swept(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, +ctx: X, +book: Targets.Table, +cells: B.Board, +n: Nat, +a: U32, +xs: S.Men,
+def swept(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, ~land: Land(X,Y), ~agrees: Agrees(~X,~Y,~step,~land), +ctx: X, +book: Targets.Table, +cells: B.Board, +n: Nat, +a: U32, +xs: S.Men,
           +t: B.Board, +w: Bool, +r: U32, +ep: U32, +h: Nat, +acc: Y, +valid: Targets.Good(64n, book)) ->
-    {sweep(~X, ~Y, ~step, ctx, M.occupied(t), book, cells, n, a, t, w, r, ep, h, fold(~X, ~Y, ~step, ctx, from_men(xs, t, w, r, ep, h), acc)) ==
+    {sweep(~X, ~Y, ~step, ~land, ctx, M.occupied(t), book, cells, n, a, t, w, r, ep, h, fold(~X, ~Y, ~step, ctx, from_men(xs, t, w, r, ep, h), acc)) ==
      fold(~X, ~Y, ~step, ctx, from_men(B.collect(cells, n, a, xs), t, w, r, ep, h), acc) : Y}:
   match cells n:
     case B.End{_} _: {==}
@@ -781,25 +841,25 @@ def swept(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, +ctx: X, +book: Targets
       +m = Nat.sub(j, d)
       +b = S.offset(Nat.min(j, d), U32.inc(a))
       +ys = {S.Man{a, color, k} <> xs : S.Men}
-      +x = scan_from(~X, ~Y, ~step, ctx, M.occupied(t), book, 64n, on, t, w, r, ep, h, a, color, k, fold(~X, ~Y, ~step, ctx, tail, acc))
+      +x = scan_from(~X, ~Y, ~step, ~land, ctx, M.occupied(t), book, 64n, on, t, w, r, ep, h, a, color, k, fold(~X, ~Y, ~step, ctx, tail, acc))
       +y = fold(~X, ~Y, ~step, ctx, from_men(ys, t, w, r, ep, h), acc)
-      %Equal.sym(Y, x, y, scan_exact(~X, ~Y, ~step, ctx, book, 64n, on, t, w, r, ep, h, a, color, k, tail, acc, valid)) :
-        {sweep(~X, ~Y, ~step, ctx, M.occupied(t), book, rest, m, b, t, w, r, ep, h, _) ==
+      %Equal.sym(Y, x, y, scan_exact(~X, ~Y, ~step, ~land, ~agrees, ctx, book, 64n, on, t, w, r, ep, h, a, color, k, tail, acc, valid)) :
+        {sweep(~X, ~Y, ~step, ~land, ctx, M.occupied(t), book, rest, m, b, t, w, r, ep, h, _) ==
          fold(~X, ~Y, ~step, ctx, from_men(B.collect(rest, m, b, ys), t, w, r, ep, h), acc) : Y}
-      swept(~X, ~Y, ~step, ctx, book, rest, m, b, ys, t, w, r, ep, h, acc, valid)
+      swept(~X, ~Y, ~step, ~land, ~agrees, ctx, book, rest, m, b, ys, t, w, r, ep, h, acc, valid)
 
-def load(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, +ctx: X, book: Targets.Table, p: Position, acc: Y) -> Y:
+def load(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, ~land: Land(X,Y), +ctx: X, book: Targets.Table, p: Position, acc: Y) -> Y:
   match p:
     case Pos{+t, w, r, ep, h}:
       +d = B.gap(t)
-      sweep(~X, ~Y, ~step, ctx, M.occupied(t), book, t, Nat.sub(64n, d), S.offset(Nat.min(64n, d), 0), t, w, r, ep, h, acc)
+      sweep(~X, ~Y, ~step, ~land, ctx, M.occupied(t), book, t, Nat.sub(64n, d), S.offset(Nat.min(64n, d), 0), t, w, r, ep, h, acc)
 
-def loaded(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, +ctx: X, +book: Targets.Table, +p: Position, +acc: Y, valid: Targets.Good(64n, book)) ->
-    {load(~X, ~Y, ~step, ctx, book, p, acc) == fold(~X, ~Y, ~step, ctx, rows(p), acc) : Y}:
+def loaded(~X: Data, ~Y: Data, ~step: X -> Row -> Y -> Y, ~land: Land(X,Y), ~agrees: Agrees(~X,~Y,~step,~land), +ctx: X, +book: Targets.Table, +p: Position, +acc: Y, valid: Targets.Good(64n, book)) ->
+    {load(~X, ~Y, ~step, ~land, ctx, book, p, acc) == fold(~X, ~Y, ~step, ctx, rows(p), acc) : Y}:
   match p:
     case Pos{+t, +w, +r, +ep, +h}:
       +d = B.gap(t)
-      swept(~X, ~Y, ~step, ctx, book, t, Nat.sub(64n, d), S.offset(Nat.min(64n, d), 0), [], t, w, r, ep, h, acc, valid)
+      swept(~X, ~Y, ~step, ~land, ~agrees, ctx, book, t, Nat.sub(64n, d), S.offset(Nat.min(64n, d), 0), [], t, w, r, ep, h, acc, valid)
 
 # The only one-off caller checks terminal positions with bare kings.
 # Whole graphs use load so the move list is never materialized.

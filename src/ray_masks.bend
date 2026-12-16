@@ -1,4 +1,5 @@
 import Base
+import ./bit_laws.bend as Bits
 import ../laws/move_rules.bend as C
 import ./kvk_move.bend as Move
 import ./king_safety.bend as K
@@ -111,6 +112,79 @@ def apart(+m: Mask, +x: Mask, +y: Mask, +ok: {disjoint(m, union(x, y)) == True{}
       +hi = miss(b, U32.or(h, q))
       zip(miss(a, l), miss(a, p), miss(b, h), miss(b, q), separate(a, l, p, K.and_left(lo, hi, ok)), separate(b, h, q, K.and_right(lo, hi, ok)))
 
+# A disjoint ray can also be reconstructed from two disjoint parts.
+def distribute(+a: Bool, +b: Bool, +c: Bool) ->
+    {a && (b || c) == (a && b) || (a && c) : Bool}:
+  match a:
+    case False{}: {==}
+    case True{}: {==}
+
+def distributed(+n: Nat, +m: Word(n), +x: Word(n), +y: Word(n)) ->
+    {Word.and(n,m,Word.or(n,x,y)) == Word.or(n,Word.and(n,m,x),Word.and(n,m,y)) : Word(n)}:
+  match n:
+    case 0n: {==}
+    case 1n++j:
+      match m x y:
+        case WCon{+a,+p} WCon{+b,+q} WCon{+c,+r}:
+          +v = Word.and(j,p,Word.or(j,q,r))
+          +u = Word.or(j,Word.and(j,p,q),Word.and(j,p,r))
+          %distribute(a,b,c) : {WCon{a && (b || c),v} == WCon{_,u} : Word(n)}
+          Equal.cong(Word(j),Word(n),w => WCon{a && (b || c),w},v,u,distributed(j,p,q,r))
+
+def merged(+m: U32, +x: U32, +y: U32) ->
+    {U32.and(m,U32.or(x,y)) == U32.or(U32.and(m,x),U32.and(m,y)) : U32}:
+  match m x y:
+    case U32{+a} U32{+b} U32{+c}:
+      Equal.cong(Word(32n),U32,w => U32{w},Word.and(32n,a,Word.or(32n,b,c)),
+        Word.or(32n,Word.and(32n,a,b),Word.and(32n,a,c)),distributed(32n,a,b,c))
+
+def misses(+m: U32, +x: U32, +y: U32, l: {miss(m,x) == True{} : Bool}, r: {miss(m,y) == True{} : Bool}) ->
+    {miss(m,U32.or(x,y)) == True{} : Bool}:
+  +p = U32.and(m,x)
+  +q = U32.and(m,y)
+  %Equal.sym(U32,U32.and(m,U32.or(x,y)),U32.or(p,q),merged(m,x,y)) :
+    {U32.is_eq(_,0) == True{} : Bool}
+  %Equal.sym(U32,p,0,Move.eq_u32(p,0,l)) : {U32.is_eq(U32.or(_,q),0) == True{} : Bool}
+  %Equal.sym(U32,q,0,Move.eq_u32(q,0,r)) : {U32.is_eq(U32.or(0,_),0) == True{} : Bool}
+  {==}
+
+def joined(+m: Mask, +x: Mask, +y: Mask, +l: {disjoint(m,x) == True{} : Bool}, +r: {disjoint(m,y) == True{} : Bool}) ->
+    {disjoint(m,union(x,y)) == True{} : Bool}:
+  match m x y:
+    case Mask{+a,+b} Mask{+i,+j} Mask{+u,+v}:
+      +p = miss(a,i)
+      +q = miss(b,j)
+      +s = miss(a,u)
+      +t = miss(b,v)
+      Range.holds(miss(a,U32.or(i,u)),miss(b,U32.or(j,v)),
+        misses(a,i,u,K.and_left(p,q,l),K.and_left(s,t,r)),misses(b,j,v,K.and_right(p,q,l),K.and_right(s,t,r)))
+
+def together(+x: Bool, +y: Bool, pair: {x == True{} : Bool} & {y == True{} : Bool}) -> {x && y == True{} : Bool}:
+  (l,r) = pair
+  Range.holds(x,y,l,r)
+
+def same(+a: Bool, +b: Bool, +c: Bool,
+    f: {a == True{} : Bool} -> ({b == True{} : Bool} & {c == True{} : Bool}),
+    g: {b == True{} : Bool} -> {c == True{} : Bool} -> {a == True{} : Bool}) ->
+    {a == b && c : Bool}:
+  match a b c:
+    case False{} False{} _: {==}
+    case False{} True{} False{}: {==}
+    case False{} True{} True{}: g({==},{==})
+    case True{} +x +y:
+      Equal.sym(Bool,x && y,True{},together(x,y,f({==})))
+
+def separate_all(+m: Mask, +x: Mask, +y: Mask) ->
+    {disjoint(m,union(x,y)) == disjoint(m,x) && disjoint(m,y) : Bool}:
+  same(disjoint(m,union(x,y)),disjoint(m,x),disjoint(m,y),ok => apart(m,x,y,ok),l => r => joined(m,x,y,l,r))
+
+def empty_part(+m: Mask) -> {disjoint(m,empty()) == True{} : Bool}:
+  match m:
+    case Mask{U32{+x},U32{+y}}:
+      Range.holds(miss(U32{x},0),miss(U32{y},0),
+        zero(U32.and(U32{x},0),Equal.cong(Word(32n),U32,w => U32{w},Word.and(32n,x,Word.zero(32n)),Word.zero(32n),Bits.masked_out(32n,x))),
+        zero(U32.and(U32{y},0),Equal.cong(Word(32n),U32,w => U32{w},Word.and(32n,y,Word.zero(32n)),Word.zero(32n),Bits.masked_out(32n,y))))
+
 type Occupancy is Data:
   Cells{mask: Mask, valid: Bool}
 
@@ -125,13 +199,11 @@ def collect(xs: S.Men) -> Occupancy:
     case Nil{}: none()
     case S.Man{s, _, _} <> t: mark(s, collect(t))
 
+def place(u: Unit, s: U32, w: Bool, k: C.KindOfMan, o: Occupancy) -> Occupancy:
+  mark(s,o)
+
 def scan(t: B.Board, n: Nat, +s: U32, acc: Occupancy) -> Occupancy:
-  match t n:
-    case B.End{_} _: acc
-    case B.Occupied{_, _, _, _} 0n: acc
-    case B.Occupied{_, _, _, +r} 1n++j:
-      +d = B.gap(r)
-      scan(r, Nat.sub(j, d), S.offset(Nat.min(j, d), U32.inc(s)), mark(s, acc))
+  Safety.walk(~Unit,~Occupancy,~place,Unit{},t,n,s,acc)
 
 def occupied(+t: B.Board) -> Occupancy:
   +d = B.gap(t)
@@ -169,13 +241,14 @@ def parts(+m: Mask, +s: U32, +o: Occupancy, +ok: {clear(m, mark(s, o)) == True{}
       (K.and_left(on, v, valid), partial(disjoint(m, square(s)), disjoint(m, x), v, K.and_right(on, v, valid),
         apart(m, square(s), x, K.and_right(on && v, free, ok))))
 
-# Authorize the fast path only if every intermediate square is marked.
+# The mask must contain exactly the squares between the endpoints.
+# This certifies blocked rays as well as clear ones.
 type Segment is Data:
   Segment{a: U32, b: U32, bits: Mask}
 
 def covers(+v: Segment, +s: U32) -> Bool:
   match v:
-    case Segment{a, b, m}: Bool.not(C.between(a, b, s)) || Bool.not(disjoint(m, square(s)))
+    case Segment{a, b, m}: Bool.xor(C.between(a,b,s),disjoint(m,square(s)))
 
 def audit(n: Nat, +v: Segment, acc: Bool) -> Bool:
   match n:
@@ -216,63 +289,92 @@ def hint(+n: Nat, +a: U32, +b: U32) -> Maybe<&2, Mask>:
   +m = along(n, a, b, empty())
   Bool.pick(Maybe<&2, Mask>, valid(n, a, b, m), Some{m}, None{})
 
-def fast(ray: Maybe<&2, Mask>, o: Occupancy) -> Bool:
-  match ray:
-    case None{}: False{}
-    case Some{m}: clear(m, o)
+def intact(o: Occupancy) -> Bool:
+  match o:
+    case Cells{_,v}: v
 
-def choose(short: Bool, t: B.Board, a: U32, b: U32) -> Bool:
+def cells(o: Occupancy) -> Mask:
+  match o:
+    case Cells{x,_}: x
+
+def answer(on: Bool, m: Mask, o: Occupancy) -> Maybe<&2,Bool>:
+  match on:
+    case False{}: None{}
+    case True{}: Some{disjoint(m,cells(o))}
+
+def fast(ray: Maybe<&2, Mask>, +o: Occupancy) -> Maybe<&2,Bool>:
+  match ray:
+    case None{}: None{}
+    case Some{m}: answer(intact(o),m,o)
+
+def choose(short: Maybe<&2,Bool>, t: B.Board, a: U32, b: U32) -> Bool:
   match short:
-    case True{}: True{}
-    case False{}: Safety.line(True{}, t, a, b)
+    case Some{x}: x
+    case None{}: Safety.line(True{}, t, a, b)
 
 def free(t: B.Board, a: U32, b: U32, ray: Maybe<&2, Mask>, o: Occupancy) -> Bool:
   choose(fast(ray, o), t, a, b)
 
-def outside(+x: Bool, +y: Bool, covered: {Bool.not(x) || Bool.not(y) == True{} : Bool}, yes: {y == True{} : Bool}) ->
-    {Bool.not(x) == True{} : Bool}:
-  match x:
-    case False{}: {==}
-    case True{}:
-      Empty.absurd({Bool.not(x) == True{} : Bool}, Move.absurd_bool(Equal.trans(Bool, False{}, y, True{}, Equal.sym(Bool, y, False{}, K.not_true(y, covered)), yes)))
+def marked(+s: U32, +o: Occupancy) ->
+    {cells(mark(s,o)) == union(square(s),cells(o)) : Mask}:
+  match o:
+    case Cells{_,_}: {==}
 
-def head_step(+n: Nat, +a: U32, +b: U32, +m: Mask, +s: U32, +rest: S.Men, +eq: {n == 64n : Nat}, good: {valid(n, a, b, m) == True{} : Bool},
-              proof: Range.inside(s) & ({disjoint(m, square(s)) == True{} : Bool} & {clear(m, collect(rest)) == True{} : Bool}),
-              next: {clear(m, collect(rest)) == True{} : Bool} -> {Safety.fold(~Safety.Ray, ~Safety.clear, Safety.Ray{a, b}, rest, True{}) == True{} : Bool}) ->
-    {Bool.not(C.between(a, b, s)) && Safety.fold(~Safety.Ray, ~Safety.clear, Safety.Ray{a, b}, rest, True{}) == True{} : Bool}:
-  (inside, pair) = proof
-  (here, ok) = pair
-  one = Range.take(~Segment, ~covers, n, Segment{a, b, m}, s, eq, inside, accepted(n, Segment{a, b, m}, True{}, good))
-  Range.holds(Bool.not(C.between(a, b, s)), Safety.fold(~Safety.Ray, ~Safety.clear, Safety.Ray{a, b}, rest, True{}),
-              outside(C.between(a, b, s), disjoint(m, square(s)), one, here), next(ok))
+def valid_mark(+s: U32, +o: Occupancy, yes: {intact(mark(s,o)) == True{} : Bool}) ->
+    {U32.is_lt(s,64) && intact(o) == True{} : Bool}:
+  match o:
+    case Cells{_,_}: yes
+
+def opposite(+hit: Bool, +missed: Bool, ok: {Bool.xor(hit,missed) == True{} : Bool}) ->
+    {missed == Bool.not(hit) : Bool}:
+  match hit missed:
+    case False{} False{}: ok
+    case False{} True{}: {==}
+    case True{} False{}: {==}
+    case True{} True{}: Equal.sym(Bool,False{},True{},ok)
 
 def certified(+n: Nat, +a: U32, +b: U32, +m: Mask, +xs: S.Men, +eq: {n == 64n : Nat}, +good: {valid(n, a, b, m) == True{} : Bool},
-              ok: {clear(m, collect(xs)) == True{} : Bool}) ->
-    {Safety.fold(~Safety.Ray, ~Safety.clear, Safety.Ray{a, b}, xs, True{}) == True{} : Bool}:
+              ok: {intact(collect(xs)) == True{} : Bool}) ->
+    {disjoint(m,cells(collect(xs))) == Safety.fold(~Safety.Ray, ~Safety.clear, Safety.Ray{a, b}, xs, True{}) : Bool}:
   match xs:
-    case Nil{}: {==}
+    case Nil{}: empty_part(m)
     case S.Man{+s, _, _} <> +rest:
-      head_step(n, a, b, m, s, rest, eq, good, parts(m, s, collect(rest), ok),
-                yes => certified(n, a, b, m, rest, eq, good, yes))
+      +o = collect(rest)
+      +t = cells(o)
+      +off = disjoint(m,square(s))
+      +f = Safety.fold(~Safety.Ray,~Safety.clear,Safety.Ray{a,b},rest,True{})
+      +on = valid_mark(s,o,ok)
+      inside = K.and_left(U32.is_lt(s,64),intact(o),on)
+      tail = K.and_right(U32.is_lt(s,64),intact(o),on)
+      one = Range.take(~Segment,~covers,n,Segment{a,b,m},s,eq,inside,accepted(n,Segment{a,b,m},True{},good))
+      %Equal.sym(Mask,cells(mark(s,o)),union(square(s),t),marked(s,o)) :
+        {disjoint(m,_) == Bool.not(C.between(a,b,s)) && f : Bool}
+      %Equal.sym(Bool,disjoint(m,union(square(s),t)),off && disjoint(m,t),separate_all(m,square(s),t)) :
+        {_ == Bool.not(C.between(a,b,s)) && f : Bool}
+      %opposite(C.between(a,b,s),off,one) :
+        {off && disjoint(m,t) == _ && f : Bool}
+      Equal.cong(Bool,Bool,x => off && x,disjoint(m,t),f,certified(n,a,b,m,rest,eq,good,tail))
 
-def choice(+n: Nat, +a: U32, +b: U32, +m: Mask, +t: B.Board, +short: Bool, +eq: {n == 64n : Nat},
-           good: {valid(n, a, b, m) == True{} : Bool}, ok: {clear(m, occupied(t)) == short : Bool}) ->
-    {choose(short, t, a, b) == Safety.line(True{}, t, a, b) : Bool}:
-  match short:
+def choice(+n: Nat, +a: U32, +b: U32, +m: Mask, +t: B.Board, +on: Bool, +eq: {n == 64n : Nat},
+           good: {valid(n,a,b,m) == True{} : Bool}, ok: {intact(occupied(t)) == on : Bool}) ->
+    {choose(answer(on,m,occupied(t)),t,a,b) == Safety.line(True{},t,a,b) : Bool}:
+  match on:
     case False{}: {==}
     case True{}:
       +xs = B.men(t)
-      +fold = Safety.fold(~Safety.Ray, ~Safety.clear, Safety.Ray{a, b}, xs, True{})
-      clear_ok = Equal.trans(Bool, clear(m, collect(xs)), clear(m, occupied(t)), True{},
-        Equal.cong(Occupancy, Bool, o => clear(m, o), collect(xs), occupied(t), Equal.sym(Occupancy, occupied(t), collect(xs), collected(t))), ok)
-      Equal.sym(Bool, Safety.line(True{}, t, a, b), True{}, Equal.trans(Bool, Safety.line(True{}, t, a, b), fold, True{},
-        Safety.visited(~Safety.Ray, ~Safety.clear, Safety.Ray{a, b}, t, True{}), certified(n, a, b, m, xs, eq, good, clear_ok)))
+      +fold = Safety.fold(~Safety.Ray,~Safety.clear,Safety.Ray{a,b},xs,True{})
+      pass = Equal.trans(Bool,intact(collect(xs)),intact(occupied(t)),True{},
+        Equal.cong(Occupancy,Bool,intact,collect(xs),occupied(t),Equal.sym(Occupancy,occupied(t),collect(xs),collected(t))),ok)
+      %Equal.sym(Occupancy,occupied(t),collect(xs),collected(t)) :
+        {disjoint(m,cells(_)) == Safety.line(True{},t,a,b) : Bool}
+      Equal.trans(Bool,disjoint(m,cells(collect(xs))),fold,Safety.line(True{},t,a,b),certified(n,a,b,m,xs,eq,good,pass),
+        Equal.sym(Bool,Safety.line(True{},t,a,b),fold,Safety.visited(~Safety.Ray,~Safety.clear,Safety.Ray{a,b},t,True{})))
 
 def hint_exact(+n: Nat, +a: U32, +b: U32, +t: B.Board, +m: Mask, +ok: Bool, +eq: {n == 64n : Nat}, good: {valid(n, a, b, m) == ok : Bool}) ->
     {free(t, a, b, Bool.pick(Maybe<&2, Mask>, ok, Some{m}, None{}), occupied(t)) == Safety.line(True{}, t, a, b) : Bool}:
   match ok:
     case False{}: {==}
-    case True{}: choice(n, a, b, m, t, clear(m, occupied(t)), eq, good, {==})
+    case True{}: choice(n, a, b, m, t, intact(occupied(t)), eq, good, {==})
 
 def exact(+n: Nat, +a: U32, +b: U32, +t: B.Board, +eq: {n == 64n : Nat}) ->
     {free(t, a, b, hint(n, a, b), occupied(t)) == Safety.line(True{}, t, a, b) : Bool}:

@@ -98,11 +98,11 @@ def destination(+v: Moves, +z: U32) -> Bool:
     case From{d, p, a}: all(d, E.promotions(p, a, z, 5n))
 
 type Scan is Data:
-  Scan{rule: Rule, p: C.Position}
+  Scan{rule: Rule, p: C.Position, width: Nat}
 
 def source(+v: Scan, +a: U32) -> Bool:
   match v:
-    case Scan{d, p}: R.every(~Moves, ~destination, 64n, From{d, p, a})
+    case Scan{d, p, width}: R.every(~Moves, ~destination, width, From{d, p, a})
 
 def targets(+d: Rule, +p: C.Position, +a: U32, +n: Nat) ->
     {all(d, E.destinations(p, a, n)) == R.every(~Moves, ~destination, n, From{d, p, a}) : Bool}:
@@ -114,25 +114,27 @@ def targets(+d: Rule, +p: C.Position, +a: U32, +n: Nat) ->
       %targets(d, p, a, j) : {all(d, E.append(xs, ys)) == all(d, xs) && _ : Bool}
       appended(d, xs, ys)
 
-def sources(+d: Rule, +p: C.Position, +n: Nat) ->
-    {all(d, E.sources(p, n)) == R.every(~Scan, ~source, n, Scan{d, p}) : Bool}:
+def origin(+d: Rule, +p: C.Position, +a: U32, +m: Nat, +xs: E.Rows, +rest: Bool, eq: {m == 64n : Nat}, ys: {all(d,xs) == rest : Bool}) ->
+    {all(d, E.append(E.destinations(p, a, 64n), xs)) == source(Scan{d, p, m}, a) && rest : Bool}:
+  %eq : {all(d, E.append(E.destinations(p, a, _), xs)) == source(Scan{d, p, m}, a) && rest : Bool}
+  %ys : {all(d,E.append(E.destinations(p,a,m),xs)) == source(Scan{d,p,m},a) && _ : Bool}
+  %targets(d,p,a,m) : {all(d,E.append(E.destinations(p,a,m),xs)) == _ && all(d,xs) : Bool}
+  appended(d,E.destinations(p,a,m),xs)
+
+def sources(+d: Rule, +p: C.Position, +n: Nat, +m: Nat, +eq: {m == 64n : Nat}) ->
+    {all(d, E.sources(p, n)) == R.every(~Scan, ~source, n, Scan{d, p, m}) : Bool}:
   match n:
     case 0n: {==}
     case 1n++j:
-      +a = U32.from_nat(j)
-      +xs = E.destinations(p, a, 64n)
-      +ys = E.sources(p, j)
-      %sources(d, p, j) : {all(d, E.append(xs, ys)) == source(Scan{d, p}, a) && _ : Bool}
-      %targets(d, p, a, 64n) : {all(d, E.append(xs, ys)) == _ && all(d, ys) : Bool}
-      appended(d, xs, ys)
+      origin(d,p,U32.from_nat(j),m,E.sources(p,j),R.every(~Scan,~source,j,Scan{d,p,m}),eq,sources(d,p,j,m,eq))
 
-def scanned(+d: Rule, +p: C.Position, +n: Nat) ->
-    {all(d, Fast.moves(p, n)) == R.every(~Scan, ~source, n, Scan{d, p}) : Bool}:
+def scanned(+d: Rule, +p: C.Position, +n: Nat, eq: {n == 64n : Nat}) ->
+    {all(d, Fast.moves(p, n)) == R.every(~Scan, ~source, n, Scan{d, p, n}) : Bool}:
   match p:
     case C.Pos{_, _, _, _, _}:
       %Equal.sym(E.Rows, Fast.moves(p, n), E.moves_to(p, n), Fast.exact(p, n)) :
-        {all(d, _) == R.every(~Scan, ~source, n, Scan{d, p}) : Bool}
-      sources(d, p, n)
+        {all(d, _) == R.every(~Scan, ~source, n, Scan{d, p, n}) : Bool}
+      sources(d, p, n, n, eq)
 
 def Preserves(+f: U32, +r: Bool, +d: Rule) -> Type:
   @+p:C.Position -> @+q:C.Position -> M.Next(f, r, p, q) -> {test(d, p) == test(d, q) : Bool}
@@ -219,11 +221,11 @@ def complete(+n: Nat, +p: C.Position, eq: {n == 64n : Nat}) ->
   %Equal.sym(Nat, n, 64n, eq) : {V.moves(p) == Fast.moves(p, _) : E.Rows}
   Fast.all_exact(p)
 
-def identified(+d: Rule, +p: C.Position, +n: Nat, eq: {n == 64n : Nat}) ->
-    {all(d, V.moves(p)) == R.every(~Scan, ~source, n, Scan{d, p}) : Bool}:
+def identified(+d: Rule, +p: C.Position, +n: Nat, +eq: {n == 64n : Nat}) ->
+    {all(d, V.moves(p)) == R.every(~Scan, ~source, n, Scan{d, p, n}) : Bool}:
   %Equal.sym(E.Rows, V.moves(p), Fast.moves(p, n), complete(n, p, eq)) :
-    {all(d, _) == R.every(~Scan, ~source, n, Scan{d, p}) : Bool}
-  scanned(d, p, n)
+    {all(d, _) == R.every(~Scan, ~source, n, Scan{d, p, n}) : Bool}
+  scanned(d, p, n, eq)
 
 def preserved(+f: U32, +g: U32, +r: Bool, +b: C.Board, +c: C.Board, +w: Bool, +h: Nat, +ep: U32, +d: Rule,
               +ok: S.Good(f, g), +boards: B.Match(f, r, b, c), step: Preserves(f, r, d)) ->
@@ -232,12 +234,12 @@ def preserved(+f: U32, +g: U32, +r: Bool, +b: C.Board, +c: C.Board, +w: Bool, +h
   (+eq, _) = cert
   +p = M.position(b, w, h, ep)
   +q = M.position(c, B.color(r, w), h, S.ep(f, ep))
-  %Equal.sym(Bool, all(d, V.moves(p)), R.every(~Scan, ~source, n, Scan{d, p}), identified(d, p, n, eq)) :
+  %Equal.sym(Bool, all(d, V.moves(p)), R.every(~Scan, ~source, n, Scan{d, p, n}), identified(d, p, n, eq)) :
     {_ == all(d, V.moves(q)) : Bool}
-  %Equal.sym(Bool, all(d, V.moves(q)), R.every(~Scan, ~source, n, Scan{d, q}), identified(d, q, n, eq)) :
-    {R.every(~Scan, ~source, n, Scan{d, p}) == _ : Bool}
-  S.range(~Scan, ~source, f, g, Scan{d, p}, Scan{d, q}, ok, n, eq, +a => +ia =>
-    S.permute(~Moves, ~destination, f, g, From{d, p, a}, From{d, q, S.square(f, a)}, ok, +z => +iz =>
+  %Equal.sym(Bool, all(d, V.moves(q)), R.every(~Scan, ~source, n, Scan{d, q, n}), identified(d, q, n, eq)) :
+    {R.every(~Scan, ~source, n, Scan{d, p, n}) == _ : Bool}
+  S.range(~Scan, ~source, f, g, Scan{d, p, n}, Scan{d, q, n}, ok, n, eq, +a => +ia =>
+    S.range(~Moves, ~destination, f, g, From{d, p, a}, From{d, q, S.square(f, a)}, ok, n, eq, +z => +iz =>
       promotions(5n, d, f, g, r, b, c, w, h, ep, a, z, ok, boards, ia, iz, Unit{}, step)))
 
 def empty(+f: U32, +g: U32, +r: Bool, +b: C.Board, +c: C.Board, +w: Bool, +h: Nat, +ep: U32,

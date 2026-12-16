@@ -10,19 +10,9 @@ description = "Check the tablebase correctness proof"
 run = "bend check.bend --check-only"
 
 [tasks.bench-three-man]
-description = "Generate and count the full three-man WDL tables"
-run = """
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-bend benchmarks/three_man.bend -o "$work/generate"
-time "$work/generate" +RTS --threads "${BEND_THREADS:-8}" -RTS
-"""
+description = "Generate and count WDL tables through three men"
+run = "bash benchmarks/run.sh three_man"
 
 [tasks.bench-four-man]
-description = "Generate and count the full four-man WDL tables"
-run = """
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-bend benchmarks/four_man.bend -o "$work/generate"
-time "$work/generate" +RTS --threads "${BEND_THREADS:-8}" -RTS
-"""
+description = "Generate and count WDL tables through four men"
+run = "bash benchmarks/run.sh four_man"

@@ -1,4 +1,5 @@
 import Base
+import ./wave_files.bend as Files
 import ./officer_atlas.bend as Atlas
 import ../laws/laws.bend as L
 import ../laws/move_rules.bend as C
@@ -9,6 +10,8 @@ import ./material_family.bend as Family
 import ./four_man_material.bend as A
 import ./three_man_set.bend as Three
 import ./pawn_schedule.bend as Plan
+import ./pawn_index.bend as I
+import ./paired_pawn_slices.bend as Paired
 import ./pawn_table.bend as Pawn
 import ./pawn_cache.bend as B
 import ./proof.bend as Proof
@@ -16,13 +19,49 @@ import ./proof.bend as Proof
 def pawn_groups(pieces: List<&2, A.Piece>) -> List<&2, Plan.Group>:
   match pieces:
     case Nil{}: [Plan.WithPawns{True{}}, Plan.WithPawns{False{}}]
-    case +x <> rest: Plan.WithOfficer{True{}, x} <> Plan.WithOfficer{False{}, x} <> pawn_groups(rest)
+    # Opposing material takes longer. Start those pawn files first.
+    case +x <> rest: Plan.WithOfficer{False{}, x} <> Plan.WithOfficer{True{}, x} <> pawn_groups(rest)
 
-def groups(xs: List<&2, Plan.Group>, b: B.Book) -> B.Book:
-  Pawn.groups(True{}, xs, 23n, b)
+# All eight officer-and-pawn materials have the same dependencies.
+# A single certified move table serves their files and both two-pawn sets.
+def stage(g: Plan.Group) -> Bool:
+  match g:
+    case Plan.WithPawns{_}: True{}
+    case _: False{}
+
+def select_stage(+second: Bool, xs: List<&2,Plan.Group>) -> List<&2,Plan.Group>:
+  match xs:
+    case Nil{}: []
+    case +g <> rest:
+      List.filter.put(Plan.Group,g,select_stage(second,rest),Bool.not(Bool.xor(second,stage(g))))
+
+def extend(+mode: Paired.Mode, xs: List<&2,Plan.Group>, w: Nat, +b: B.Book) -> B.Book:
+  B.union(Files.batch(mode,xs,w,b),b)
+
+def extended(+mode: Paired.Mode, +xs: List<&2,Plan.Group>, +w: Nat, +b: B.Book, cert: Paired.Certified(mode),
+    +good: B.Good(b)) -> B.Good(extend(mode,xs,w,b)):
+  B.union_good(Files.batch(mode,xs,w,b),b,Files.batch_good(mode,xs,w,b,cert,good),good)
+
+def complete(+mode: Paired.Mode, +xs: List<&2,Plan.Group>, +w: Nat, b: B.Book) -> B.Book:
+  extend(mode,select_stage(True{},xs),w,extend(mode,select_stage(False{},xs),w,b))
+
+def completed(+mode: Paired.Mode, +xs: List<&2,Plan.Group>, +w: Nat, +b: B.Book,
+    +cert: Paired.Certified(mode), good: B.Good(b)) -> B.Good(complete(mode,xs,w,b)):
+  +first = select_stage(False{},xs)
+  extended(mode,select_stage(True{},xs),w,extend(mode,first,w,b),cert,extended(mode,first,w,b,cert,good))
+
+def size(xs: List<&2,Plan.Group>) -> Nat:
+  match xs:
+    case Nil{}: 0n
+    case _ <> _: 64n
+
+def groups(+xs: List<&2, Plan.Group>, b: B.Book) -> B.Book:
+  complete(Paired.prepare(Paired.enabled(size(xs)),23n),xs,23n,b)
 
 def groups_good(+xs: List<&2, Plan.Group>, +b: B.Book, good: B.Good(b)) -> B.Good(groups(xs, b)):
-  Pawn.groups_good(True{}, xs, 23n, b, good)
+  +n = size(xs)
+  +on = Paired.enabled(n)
+  completed(Paired.prepare(on,23n),xs,23n,b,Paired.certified(on,n,23n,{==}),good)
 
 # Promotions need the officer pairs. Two-pawn endings also need every
 # officer-and-pawn ending. Captures use the same three-man book throughout.
@@ -34,12 +73,55 @@ def built(+w: Nat, +lower: B.Book, +officers: List<&2, A.Pairing>, +pawns: List<
   groups_good(pawns, Pawn.batch(Atlas.prepare(w), officers, w, lower, lower),
     Pawn.batch_good(Atlas.prepare(w), officers, w, lower, lower, base, base, Atlas.prepared(w)))
 
-def officers(+xs: List<&2, A.Piece>) -> List<&2, A.Pairing>:
-  List.append(&2, A.Pairing, Plan.all_pairs(xs, True{}), Plan.all_pairs(xs, False{}))
+# Equal officers fold by order or by color. Pair these lighter jobs
+# with dissimilar officers to balance the workers sharing a label array.
+def cost(p: A.Pairing) -> U32:
+  match p:
+    case A.Together{+x,+y}: C.choose(U32.is_eq(A.number(x),A.number(y)),A.number(x),U32.add(4,U32.add(A.number(x),A.number(y))))
+    case A.Apart{+x,+y}: C.choose(U32.is_eq(A.number(x),A.number(y)),A.number(x),U32.add(4,U32.add(A.number(x),A.number(y))))
+
+def heavier(a: A.Pairing, b: A.Pairing) -> Bool: U32.is_ge(cost(a),cost(b))
+
+def interleave(xs: List<&2,A.Pairing>, ys: List<&2,A.Pairing>) -> List<&2,A.Pairing>:
+  match xs ys:
+    case Nil{} _: ys
+    case _ Nil{}: xs
+    case a <> rest b <> tail: b <> a <> interleave(rest,tail)
+
+def balance(n: Nat, xs: List<&2,A.Pairing>, first: List<&2,A.Pairing>) -> List<&2,A.Pairing>:
+  match n xs:
+    case 1n++i p <> tail: balance(i,tail,p <> first)
+    case _ _: interleave(first,xs)
+
+# The two queen-and-rook classes are the most expensive. Leave them
+# unpaired, and match each remaining class to one at the other extreme.
+def distribute(xs: List<&2,A.Pairing>, n: Nat) -> List<&2,A.Pairing>:
+  match xs:
+    case x <> y <> tail: x <> y <> balance(Nat.sub(n,1n),tail,[])
+    case _: xs
+
+def officers(+xs: List<&2,A.Piece>) -> List<&2,A.Pairing>:
+  +ps = List.append(&2,A.Pairing,Plan.all_pairs(xs,True{}),Plan.all_pairs(xs,False{}))
+  distribute(List.sort(~A.Pairing,~heavier,ps),Nat.div(List.length(&2,A.Pairing,ps),2n))
+
+def continue_with(w: Nat, +xs: List<&2,A.Piece>, checks: Atlas.Checks, first: Paired.Mode & B.Book) -> B.Book:
+  (mode,+lower) = first
+  complete(mode,pawn_groups(xs),23n,Pawn.batch(checks,officers(xs),w,lower,lower))
+
+# Prepare the officer symmetries while solving the smaller materials.
+def through(+w: Nat, +xs: List<&2,A.Piece>, ls: List<&2,I.Layout>, width: Nat) -> B.Book:
+  checks first = Atlas.prepare(w) Three.start(xs,ls,width)
+  continue_with(w,xs,checks,first)
+
+def verified(+w: Nat, +xs: List<&2,A.Piece>, +ls: List<&2,I.Layout>, +width: Nat) -> B.Good(through(w,xs,ls,width)):
+  +lower = Three.build(xs,ls,width)
+  +good = Three.built(xs,ls,width)
+  +checks = Atlas.prepare(w)
+  completed(Three.prepare(ls),pawn_groups(xs),23n,Pawn.batch(checks,officers(xs),w,lower,lower),Three.prepared(ls),
+    Pawn.batch_good(checks,officers(xs),w,lower,lower,good,good,Atlas.prepared(w)))
 
 def generate() -> B.Book:
-  +xs = Plan.officers()
-  build(25n, Three.generate(), officers(xs), pawn_groups(xs))
+  through(25n,Plan.officers(),Plan.layouts(Plan.Lone{}),24n)
 
 def officer(castle: Bool, entry: Maybe<&2, B.Entry>) -> Maybe<&2, L.Table>:
   match entry:

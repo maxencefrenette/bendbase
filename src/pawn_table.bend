@@ -1,4 +1,8 @@
 import Base
+import ./wave_pawn_table.bend as Pages
+import ./wave_pair_table.bend as Wave
+import ./wdl_trie.bend as T
+import ./wave_single.bend as One
 import ./officer_atlas.bend as Atlas
 import ../laws/laws.bend as L
 import ../laws/move_rules.bend as C
@@ -46,7 +50,7 @@ def visit(paired: Paired.Mode, v: Visit, +c: Bool, w: Nat, +s: I.Layout, stock: 
     case Paired.Single{} _: slice(c, w, s, stock, b)
     case Paired.Shared{_} SinglePlane{}: slice(c, w, s, stock, b)
     case Paired.Shared{_} AlreadyPaired{}: b
-    case Paired.Shared{moves} BothArmies{other}: Paired.generate(moves, U32.is_lt(I.file_order(s), 7), w, c, s, other, stock, b)
+    case Paired.Shared{moves} BothArmies{other}: Pages.generate(moves, U32.is_lt(I.file_order(s), 7), w, c, s, other, stock, b)
 
 def visited(+paired: Paired.Mode, +v: Visit, +c: Bool, +w: Nat, +s: I.Layout, +stock: B.Stock, +b: B.Book,
             cert: Paired.Certified(paired), sound: B.Sound(stock), good: B.Good(b)) -> B.Good(visit(paired, v, c, w, s, stock, b)):
@@ -56,7 +60,7 @@ def visited(+paired: Paired.Mode, +v: Visit, +c: Bool, +w: Nat, +s: I.Layout, +s
     case Paired.Shared{_} AlreadyPaired{}: good
     case Paired.Shared{+moves} BothArmies{+other}:
       (maps, valid) = cert
-      Paired.generated(moves, U32.is_lt(I.file_order(s), 7), w, c, s, other, stock, b, maps, valid, sound, good)
+      Pages.generated(moves, U32.is_lt(I.file_order(s), 7), w, c, s, other, stock, b, maps, valid, sound, good)
 
 # Complete schedules visit one member of each symmetry class at the
 # same total pawn distance. Each push therefore finds both child orientations.
@@ -124,20 +128,26 @@ def filled(+c: Bool, +xs: List<&2, I.Layout>, +w: Nat, +lower: B.Book, +current:
     B.Good(fill(c, xs, w, lower, current)):
   walked(Paired.Single{}, c, xs, w, lower, current, Unit{}, base, good)
 
+def single_entry(+w: Nat, +x: A.Piece) -> B.Book:
+  t = Lower.table(w,Index.kind_prefix(A.kind(x)))
+  B.insert(24n,B.single_key(x),B.Single{t},B.Empty{})
+
+def entry_good(+w: Nat, +x: A.Piece) -> B.Good(single_entry(w,x)):
+  +k = Index.kind_prefix(A.kind(x))
+  B.inserted(24n,B.single_key(x),B.Single{Lower.table(w,k)},B.Empty{},One.generated(w,k),Unit{})
+
 def singles(xs: List<&2, A.Piece>, +w: Nat, b: B.Book) -> B.Book:
   match xs:
     case Nil{}: b
-    case +x <> tail:
-      t rest = Lower.table(w, Index.kind_prefix(A.kind(x))) singles(tail, w, b)
-      B.insert(24n, B.single_key(x), B.Single{t}, rest)
+    case x <> tail:
+      a c = single_entry(w,x) singles(tail,w,b)
+      B.union(a,c)
 
 def singles_good(+xs: List<&2, A.Piece>, +w: Nat, +b: B.Book, good: B.Good(b)) -> B.Good(singles(xs, w, b)):
   match xs:
     case Nil{}: good
     case +x <> +tail:
-      +k = Index.kind_prefix(A.kind(x))
-      +e = {B.Single{Lower.table(w, k)} : B.Entry}
-      B.inserted(24n, B.single_key(x), e, singles(tail, w, b), Three.generated(w, 100n, 0n, k), singles_good(tail, w, b, good))
+      B.union_good(single_entry(w,x),singles(tail,w,b),entry_good(w,x),singles_good(tail,w,b,good))
 
 def single(m: Maybe<&2, B.Entry>) -> Three.Table:
   match m:
@@ -168,22 +178,102 @@ def capture_good(+b: B.Book, +pair: A.Pairing, good: B.Good(b)) -> Lower.Good(ca
     case A.Together{+x, +y}: lower_good(b, x, y, good)
     case A.Apart{+x, +y}: lower_good(b, x, y, good)
 
-def batch(+checks: Atlas.Checks, xs: List<&2, A.Pairing>, +w: Nat, +base: B.Book, b: B.Book) -> B.Book:
-  match xs:
-    case Nil{}: b
-    case +p <> tail:
-      t = Four.batch(checks, w, p, capture(base, p), FourI.equal_split(p))
-      batch(checks, tail, w, base, B.insert(24n, B.pair_key(p), B.Pair{w, p, t}, b))
+type Results is Data:
+  Empty{}
+  Table{pair: A.Pairing, table: Maybe<&2,T.Table>, tail: Results}
+  Both{left: Results, right: Results}
 
-def batch_good(+checks: Atlas.Checks, +xs: List<&2, A.Pairing>, +w: Nat, +base: B.Book, +b: B.Book, +valid: B.Good(base), good: B.Good(b), +safe: Atlas.Good(w, checks)) -> B.Good(batch(checks, xs, w, base, b)):
+def Certified(+w: Nat, r: Results) -> Data:
+  match r:
+    case Empty{}: Unit
+    case Table{+p,t,xs}: Sigma<&2,&2,Wave.Good(FourI.equal_split(p),w,p,t),_ => Certified(w,xs)>
+    case Both{l,h}: Sigma<&2,&2,Certified(w,l),_ => Certified(w,h)>
+
+def schedule(+help: Wave.Aid, +checks: Atlas.Checks, xs: List<&2,A.Pairing>, +w: Nat, +base: B.Book) -> Results:
   match xs:
-    case Nil{}: good
+    case Nil{}: Empty{}
+    case +p <> tail:
+      t = Wave.shared(checks,FourI.equal_split(p),w,p,capture(base,p),help)
+      Table{p,t,schedule(help,checks,tail,w,base)}
+
+def scheduled(+checks: Atlas.Checks, +xs: List<&2,A.Pairing>, +w: Nat, +base: B.Book, +valid: B.Good(base), +safe: Atlas.Good(w,checks)) ->
+    Certified(w,schedule(Wave.prepare(w,Nat.min(w,6n)),checks,xs,w,base)):
+  match xs:
+    case Nil{}: Unit{}
     case +p <> +tail:
-      +cache = capture(base, p)
-      +same = FourI.equal_split(p)
-      +e = {B.Pair{w, p, Four.batch(checks, w, p, cache, same)} : B.Entry}
-      batch_good(checks, tail, w, base, B.insert(24n, B.pair_key(p), e, b), valid,
-        B.inserted(24n, B.pair_key(p), e, b, Four.batch_good(checks, w, p, cache, same, capture_good(base, p, valid), safe), good), safe)
+      (Wave.generated(checks,FourI.equal_split(p),w,p,capture(base,p),capture_good(base,p,valid),safe),
+       scheduled(checks,tail,w,base,valid,safe))
+
+# Split independent material classes evenly before doing any of the
+# expensive generation, so that workers start on different tables.
+def choose(take: Bool, x: A.Pairing, xs: List<&2,A.Pairing>) -> List<&2,A.Pairing>:
+  match take:
+    case False{}: xs
+    case True{}: x <> xs
+
+def alternate(xs: List<&2,A.Pairing>, +take: Bool) -> List<&2,A.Pairing>:
+  match xs:
+    case Nil{}: []
+    # Keep consecutive pairs together so a worker can reuse its
+    # full-size label array before the much smaller pawn planes start.
+    case x <> Nil{}: choose(take,x,[])
+    case A.Together{A.Queen{},A.Rook{}} <> rest:
+      choose(take,A.Together{A.Queen{},A.Rook{}},alternate(rest,Bool.not(take)))
+    case A.Apart{A.Queen{},A.Rook{}} <> rest:
+      choose(take,A.Apart{A.Queen{},A.Rook{}},alternate(rest,Bool.not(take)))
+    case x <> y <> tail: choose(take,x,choose(take,y,alternate(tail,Bool.not(take))))
+
+def branches(n: Nat, +help: Wave.Aid, +checks: Atlas.Checks, +xs: List<&2,A.Pairing>, +w: Nat, +base: B.Book) -> Results:
+  match n:
+    case 0n: schedule(help,checks,xs,w,base)
+    case 1n:
+      l r = schedule(help,checks,alternate(xs,True{}),w,base) schedule(help,checks,alternate(xs,False{}),w,base)
+      Both{l,r}
+    case 2n++j:
+      l r = branches(1n+j,help,checks,alternate(xs,True{}),w,base) branches(1n+j,help,checks,alternate(xs,False{}),w,base)
+      Both{l,r}
+
+def branched(+n: Nat, +checks: Atlas.Checks, +xs: List<&2,A.Pairing>, +w: Nat, +base: B.Book, +valid: B.Good(base), +safe: Atlas.Good(w,checks)) ->
+    Certified(w,branches(n,Wave.prepare(w,Nat.min(w,6n)),checks,xs,w,base)):
+  match n:
+    case 0n: scheduled(checks,xs,w,base,valid,safe)
+    case 1n: (scheduled(checks,alternate(xs,True{}),w,base,valid,safe),scheduled(checks,alternate(xs,False{}),w,base,valid,safe))
+    case 2n++j:
+      (branched(1n+j,checks,alternate(xs,True{}),w,base,valid,safe),
+       branched(1n+j,checks,alternate(xs,False{}),w,base,valid,safe))
+
+# Keep the general generator outside each parallel task. It is only
+# used for a different width or a rejected proposal.
+def store(r: Results, +checks: Atlas.Checks, +w: Nat, +base: B.Book, b: B.Book) -> B.Book:
+  match r:
+    case Empty{}: b
+    case Table{+p,t,xs}:
+      table = Four.compact(checks,w,p,capture(base,p),FourI.equal_split(p),t)
+      B.insert(24n,B.pair_key(p),B.Pair{w,p,table},store(xs,checks,w,base,b))
+    case Both{l,h}: store(l,checks,w,base,store(h,checks,w,base,b))
+
+def stored(+r: Results, +checks: Atlas.Checks, +w: Nat, +base: B.Book, +b: B.Book, cert: Certified(w,r),
+    +valid: B.Good(base), good: B.Good(b), +safe: Atlas.Good(w,checks)) -> B.Good(store(r,checks,w,base,b)):
+  match r:
+    case Empty{}: good
+    case Table{+p,+t,+xs}:
+      (yes,rest) = cert
+      +cache = capture(base,p)
+      +single = FourI.equal_split(p)
+      +e = {B.Pair{w,p,Four.compact(checks,w,p,cache,single,t)} : B.Entry}
+      B.inserted(24n,B.pair_key(p),e,store(xs,checks,w,base,b),
+        Four.compacted(checks,w,p,cache,single,t,capture_good(base,p,valid),safe,yes),
+        stored(xs,checks,w,base,b,rest,valid,good,safe))
+    case Both{+l,+h}:
+      (a,z) = cert
+      stored(l,checks,w,base,store(h,checks,w,base,b),a,valid,stored(h,checks,w,base,b,z,valid,good,safe),safe)
+
+def batch(+checks: Atlas.Checks, xs: List<&2,A.Pairing>, +w: Nat, +base: B.Book, b: B.Book) -> B.Book:
+  store(branches(4n,Wave.prepare(w,Nat.min(w,6n)),checks,xs,w,base),checks,w,base,b)
+
+def batch_good(+checks: Atlas.Checks, +xs: List<&2,A.Pairing>, +w: Nat, +base: B.Book, +b: B.Book, +valid: B.Good(base), good: B.Good(b), +safe: Atlas.Good(w,checks)) ->
+    B.Good(batch(checks,xs,w,base,b)):
+  stored(branches(4n,Wave.prepare(w,Nat.min(w,6n)),checks,xs,w,base),checks,w,base,b,branched(4n,checks,xs,w,base,valid,safe),valid,good,safe)
 
 def pairs(xs: List<&2, A.Pairing>, w: Nat, base: B.Book, b: B.Book) -> B.Book:
   batch(Atlas.Local{}, xs, w, base, b)
@@ -210,22 +300,29 @@ def groups_good(+castling: Bool, +xs: List<&2, Plan.Group>, +w: Nat, +b: B.Book,
       +rights = group_rights(castling, g)
       groups_good(castling, rest, w, collect(rights, ls, w, b), collected(rights, ls, w, b, good))
 
-def generate(+castling: Bool, +width: Nat, four_width: Nat, three_width: Nat, +p: A.PawnEnding) -> B.Book:
+def from_pieces(pieces: List<&2,A.Piece>, +castling: Bool, +width: Nat, four_width: Nat, three_width: Nat, +p: A.PawnEnding) -> B.Book:
   +g = Plan.group(p)
-  +base = singles(Plan.officers(), three_width, B.Empty{})
+  +base = singles(pieces, three_width, B.Empty{})
   promoted = pairs(Plan.promotions(g), four_width, base, base)
   lower_tables = groups(castling, Plan.dependencies(g), width, promoted)
   files(2n, group_rights(castling, g), Plan.layouts(g), width, lower_tables)
 
-def generated(+castling: Bool, +width: Nat, +four_width: Nat, +three_width: Nat, +p: A.PawnEnding) -> B.Good(generate(castling, width, four_width, three_width, p)):
+def built_from(+pieces: List<&2,A.Piece>, +castling: Bool, +width: Nat, +four_width: Nat, +three_width: Nat, +p: A.PawnEnding) -> B.Good(from_pieces(pieces, castling, width, four_width, three_width, p)):
   +g = Plan.group(p)
-  +base = singles(Plan.officers(), three_width, B.Empty{})
-  +bg = singles_good(Plan.officers(), three_width, B.Empty{}, Unit{})
+  +base = singles(pieces, three_width, B.Empty{})
+  +bg = singles_good(pieces, three_width, B.Empty{}, Unit{})
   +promoted = pairs(Plan.promotions(g), four_width, base, base)
   pg = pairs_good(Plan.promotions(g), four_width, base, base, bg, bg)
   +deps = Plan.dependencies(g)
   +lower_tables = groups(castling, deps, width, promoted)
   files_good(2n, group_rights(castling, g), Plan.layouts(g), width, lower_tables, groups_good(castling, deps, width, promoted, pg))
+
+def generate(+castling: Bool, +width: Nat, four_width: Nat, three_width: Nat, +p: A.PawnEnding) -> B.Book:
+  from_pieces(Plan.officers(),castling,width,four_width,three_width,p)
+
+def generated(+castling: Bool, +width: Nat, +four_width: Nat, +three_width: Nat, +p: A.PawnEnding) ->
+    B.Good(generate(castling,width,four_width,three_width,p)):
+  built_from(Plan.officers(),castling,width,four_width,three_width,p)
 
 def belongs(pair: A.PawnEnding, p: C.Position) -> Bool:
   Four.matches(A.pawn_material(pair), Four.admissible, p)

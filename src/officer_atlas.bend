@@ -1,6 +1,6 @@
 import Base
 import ../laws/move_rules.bend as C
-import ./four_man_queue.bend as Queue
+import ./wave_map.bend as Map
 import ./four_man_index.bend as I
 import ./four_man_symmetry.bend as X
 import ./officer_geometry.bend as Geo
@@ -16,7 +16,7 @@ def code(+k: U32) -> U32:
   +w = I.square(k, 1n)
   +a = U32.is_ge(C.file(w), 4)
   +b = U32.is_ge(C.rank(w), 4)
-  swap = Queue.swap_axes(w, I.square(k, 7n), Queue.reflection(w))
+  swap = Map.swap_axes(w, I.square(k, 7n), Map.reflection(w))
   U32.or(U32.or(C.choose(a, 1, 0), C.choose(b, 2, 0)), C.choose(swap, 4, 0))
 
 def transform(+owner: Bool, +w: Nat, raw: U32) -> U32:
@@ -24,10 +24,10 @@ def transform(+owner: Bool, +w: Nat, raw: U32) -> U32:
   U32.xor(f, C.choose(I.flipped(owner, w) && S.bit(f, 4), 3, 0))
 
 def frame(w: Nat, k: A.Key) -> U32: I.unpacked(w, A.low(k))
-def representative(sort: Bool, raw: U32) -> U32: Queue.representative(raw, sort)
-def label(sort: Bool, k: U32) -> U32: Queue.index(representative(sort, k))
+def representative(sort: Bool, raw: U32) -> U32: Map.representative(raw, sort)
+def label(sort: Bool, k: U32) -> U32: representative(sort, k)
 
-def triangle(+raw: U32) -> Bool: Queue.triangle(I.square(raw, 1n), I.square(raw, 7n))
+def triangle(+raw: U32) -> Bool: Map.triangle(I.square(raw, 1n), I.square(raw, 7n))
 
 def primary(+sort: Bool, +raw: U32) -> Bool:
   triangle(raw) || U32.is_ne(U32.shrn(raw, 25n), 0) || Bool.not(Geo.occupancy(sort, raw))
@@ -48,20 +48,76 @@ def test(flip: Bool, +sort: Bool, +w: Nat, +raw: U32) -> Bool:
     case False{}: U32.is_eq(X.rights(raw), 0) && inspect(primary(sort, raw), sort, w, raw)
     case True{}: Geo.regular(sort, 2, True{}, I.turn_board(I.flipped(False{}, w), sort, raw), raw)
 
-def block(+flip: Bool, +sort: Bool, +w: Nat, n: Nat, +bit: A.Key, +k: A.Key) -> Bool:
+# Keep each short group of geometry checks on a worker. The prefix
+# of the key still splits in parallel across king pairs.
+def one(~flip: Bool, ~sort: Bool, +w: Nat, bit: A.Key, k: A.Key) -> Bool:
+  test(flip,sort,w,frame(w,k))
+
+def two(~flip: Bool, ~sort: Bool, +w: Nat, +bit: A.Key, +k: A.Key) -> Bool:
+  +b = A.double(bit)
+  one(~flip,~sort,w,b,k) && one(~flip,~sort,w,b,A.combine(k,bit))
+
+def four(~flip: Bool, ~sort: Bool, +w: Nat, +bit: A.Key, +k: A.Key) -> Bool:
+  +b = A.double(bit)
+  two(~flip,~sort,w,b,k) && two(~flip,~sort,w,b,A.combine(k,bit))
+
+def eight(~flip: Bool, ~sort: Bool, +w: Nat, +bit: A.Key, +k: A.Key) -> Bool:
+  +b = A.double(bit)
+  four(~flip,~sort,w,b,k) && four(~flip,~sort,w,b,A.combine(k,bit))
+
+def scan(~flip: Bool, ~sort: Bool, +w: Nat, n: Nat, +bit: A.Key, +k: A.Key) -> Bool:
   match n:
-    case 0n: test(flip, sort, w, frame(w, k))
-    case 1n++d:
-      +next = A.double(bit)
-      a b = block(flip, sort, w, d, next, k) block(flip, sort, w, d, next, A.combine(k, bit))
-      a && b
+    case 0n: one(~flip,~sort,w,bit,k)
+    case 1n: two(~flip,~sort,w,bit,k)
+    case 2n: four(~flip,~sort,w,bit,k)
+    case 3n: eight(~flip,~sort,w,bit,k)
+    case 4n++i:
+      +b = A.double(bit)
+      scan(~flip,~sort,w,3n+i,b,k) && scan(~flip,~sort,w,3n+i,b,A.combine(k,bit))
+
+def divided(~flip: Bool, ~sort: Bool, +w: Nat, +i: Nat, +bit: A.Key, +k: A.Key,
+    ok: {scan(~flip,~sort,w,1n+i,bit,k) == True{} : Bool}) ->
+    {scan(~flip,~sort,w,i,A.double(bit),k) && scan(~flip,~sort,w,i,A.double(bit),A.combine(k,bit)) == True{} : Bool}:
+  match i:
+    case 0n: ok
+    case 1n: ok
+    case 2n: ok
+    case 3n+_: ok
+
+def block(flip: Bool, sort: Bool, w: Nat, n: Nat, bit: A.Key, k: A.Key) -> Bool:
+  match flip sort:
+    case True{} True{}: scan(~True{},~True{},w,n,bit,k)
+    case True{} False{}: scan(~True{},~False{},w,n,bit,k)
+    case False{} True{}: scan(~False{},~True{},w,n,bit,k)
+    case False{} False{}: scan(~False{},~False{},w,n,bit,k)
+
+def leaf(+flip: Bool, +sort: Bool, +w: Nat, +bit: A.Key, +k: A.Key,
+    ok: {block(flip,sort,w,0n,bit,k) == True{} : Bool}) ->
+    {test(flip,sort,w,frame(w,k)) == True{} : Bool}:
+  match flip sort:
+    case True{} True{}: ok
+    case True{} False{}: ok
+    case False{} True{}: ok
+    case False{} False{}: ok
+
+def split(+flip: Bool, +sort: Bool, +w: Nat, +i: Nat, +bit: A.Key, +k: A.Key,
+    ok: {block(flip,sort,w,1n+i,bit,k) == True{} : Bool}) ->
+    {block(flip,sort,w,i,A.double(bit),k) && block(flip,sort,w,i,A.double(bit),A.combine(k,bit)) == True{} : Bool}:
+  match flip sort:
+    case True{} True{}: divided(~True{},~True{},w,i,bit,k,ok)
+    case True{} False{}: divided(~True{},~False{},w,i,bit,k,ok)
+    case False{} True{}: divided(~False{},~True{},w,i,bit,k,ok)
+    case False{} False{}: divided(~False{},~False{},w,i,bit,k,ok)
 
 def applies(flip: Bool, n: Nat, +k: A.Key) -> Bool:
   match flip:
     case True{}: U32.is_ne(I.square(A.low(k), 1n), I.square(A.low(k), 7n))
-    case False{}: Queue.skip(n, k)
+    case False{}:
+      +j = A.low(k)
+      +w = I.square(j,1n)
+      Nat.is_eq(n,12n) && Bool.not(Map.triangle(w,I.square(j,7n))) && U32.is_ne(w,I.square(j,7n))
 
-def check(used: Bool, flip: Bool, sort: Bool, w: Nat, n: Nat, bit: A.Key, k: A.Key) -> Bool:
+def check(used: Bool, flip: Bool, sort: Bool, +w: Nat, n: Nat, bit: A.Key, k: A.Key) -> Bool:
   match used:
     case True{}: block(flip, sort, w, n, bit, k)
     case False{}: True{}

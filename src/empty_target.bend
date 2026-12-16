@@ -62,9 +62,11 @@ def scanned(+t: B.Board) ->
   %B.scanned(t, 64n, 0, []) : {M.occupied(t) == M.collect(_) : M.Occupancy}
   M.collected(t)
 
-def quick(+s: U32, o: M.Occupancy) -> Bool:
-  +m = M.square(s)
+def masked(+m: M.Mask, +s: U32, o: M.Occupancy) -> Bool:
   M.clear(m, o) && (U32.is_lt(s, 64) && Bool.not(M.disjoint(m, m)))
+
+def quick(+s: U32, o: M.Occupancy) -> Bool:
+  masked(M.square(s),s,o)
 
 def choose(clear: Bool, t: B.Board, s: U32) -> C.Cell:
   match clear:

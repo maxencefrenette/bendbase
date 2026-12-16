@@ -42,12 +42,17 @@ def terminal_exact(+check: Bool, +p: C.Position, eq: {L.in_check(p) == check : B
       %Equal.sym(Bool, L.in_check(p), True{}, eq) : {terminal(True{}, p) == V.terminal_value(Nat.is_lt(C.clock(p), 100n), _ && L.no_moves(V.moves(p))) : L.WDL}
       {==}
 
+# A bare king free of check is a draw. Retain the exact position if it
+# is checked, just as for a capture with another officer still present.
+def bare(check: Bool, q: C.Position) -> Edge:
+  match check:
+    case True{}: Other{q, True{}}
+    case False{}: Fixed{L.Draw{}}
+
 def capture(+q: C.Position, live: Bool) -> Edge:
   match live:
     case True{}: Other{q, True{}}
-    case False{}:
-      +p = G.clocked(q, 0n)
-      Fixed{terminal(Fast.in_check(p), p)}
+    case False{}: bare(Fast.in_check(G.clocked(q, 0n)), q)
 
 def edge(r: C.MoveResult) -> Edge:
   match r:
@@ -87,15 +92,24 @@ def quiet_correct(+f: Nat, +h: Nat, +q: C.Position, +k: U32, +eq: Bool, yes: {I.
       Equal.cong(C.Position, L.WDL, p => V.at_depth(f, p), I.position(k, 1n+h), G.clocked(I.position(k, 0n), 1n+h),
         Equal.sym(C.Position, G.clocked(I.position(k, 0n), 1n+h), I.position(k, 1n+h), at_key(k, 1n+h)))
 
+def bare_correct(+f: Nat, +h: Nat, +q: C.Position, +check: Bool,
+    no: {M.active(G.clocked(q, 0n)) == False{} : Bool}, eq: {L.in_check(G.clocked(q, 0n)) == check : Bool}) ->
+    {meaning(f, h, bare(check, q)) == V.at_depth(f, G.clocked(q, 0n)) : L.WDL}:
+  match check:
+    case True{}: {==}
+    case False{}:
+      +p = G.clocked(q, 0n)
+      Equal.trans(L.WDL, L.Draw{}, V.terminal(p), V.at_depth(f, p),
+        terminal_exact(False{}, p, eq),
+        Equal.sym(L.WDL, V.at_depth(f, p), V.terminal(p), V.inactive(f, p, V.no_extra(p, no))))
+
 def capture_correct(+f: Nat, +h: Nat, +q: C.Position, +on: Bool, e: {M.active(G.clocked(q, 0n)) == on : Bool}) ->
     {meaning(f, h, capture(q, on)) == V.at_depth(f, G.clocked(q, 0n)) : L.WDL}:
   match on:
     case True{}: {==}
     case False{}:
       +p = G.clocked(q, 0n)
-      Equal.trans(L.WDL, terminal(Fast.in_check(p), p), V.terminal(p), V.at_depth(f, p),
-        terminal_exact(Fast.in_check(p), p, Equal.sym(Bool, Fast.in_check(p), L.in_check(p), Fast.check_exact(p))),
-        Equal.sym(L.WDL, V.at_depth(f, p), V.terminal(p), V.inactive(f, p, V.no_extra(p, e))))
+      bare_correct(f, h, q, Fast.in_check(p), e, Equal.sym(Bool, Fast.in_check(p), L.in_check(p), Fast.check_exact(p)))
 
 def edge_correct(+f: Nat, +h: Nat, +r: C.MoveResult) ->
     {meaning(f, h, edge(r)) == V.at_depth(f, L.child(G.advance(h, r))) : L.WDL}:

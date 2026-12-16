@@ -48,17 +48,17 @@ def equal(+p: Reflection, +h: Nat, +k: A.Key, cert: Certified(p), yes: {eligible
       (good, _) = cert
       Match.equal(f, S.inverse(f), r, c, s, t, k, h, 64, good, yes)
 
-def graph(+w: Nat, s: I.Layout, cache: B.Stock) -> G.Graph:
-  Layers.graph(w, A.one(), A.zero(), w, s, 64, cache)
+def graph(t: Q.Ranks, +w: Nat, s: I.Layout, cache: B.Stock) -> G.Graph:
+  Layers.graph(t, w, A.one(), A.zero(), w, s, 64, cache)
 
 def original(+n: Nat, +h: Nat, +w: Nat, +s: I.Layout, +cache: B.Stock, +t: Q.Ranks,
-             +fits: {Layers.horizon(n, h) == True{} : Bool}, yes: {P.check(t, graph(w, s, cache), t) == True{} : Bool}, sound: B.Sound(cache)) ->
+             +fits: {Layers.horizon(n, h) == True{} : Bool}, yes: {P.check(t, graph(t, w, s, cache), t) == True{} : Bool}, sound: B.Sound(cache)) ->
     B.Valid(w, s, 64, h, Q.project(n, t)):
-  %P.exact(n, h, graph(w, s, cache), t, yes, fits) : B.Valid(w, s, 64, h, _)
-  Layers.iterated(n, h, w, s, cache, fits, sound)
+  %P.exact(n, h, graph(t, w, s, cache), t, yes, fits) : B.Valid(w, s, 64, h, _)
+  Layers.iterated(t, n, h, w, s, cache, fits, sound)
 
-def vertex(w: Nat, +s: I.Layout, cache: B.Stock, +k: A.Key) -> G.Graph:
-  Layers.vertex(w, s, 64, cache, k, Layers.enabled(s, k))
+def vertex(y: Q.Ranks, w: Nat, +s: I.Layout, cache: B.Stock, +k: A.Key) -> G.Graph:
+  Layers.vertex(Q.immediate(y), w, s, 64, cache, k, Layers.enabled(s, k))
 
 def child(+s: I.Layout, +h: Nat, +n: Nat, +bit: A.Key, +k: A.Key, +f: Nat, +high: Bool, +x: Q.Ranks,
           good: T.Good(B.slot(s, 64, h), n, bit, k, T.child(high, Q.project(1n+f, x)))) ->
@@ -79,8 +79,7 @@ def plane(n: Nat, +bit: A.Key, +k: A.Key, +p: Reflection) -> Bool:
     case 0n: compatible(eligible(p, k), p, k)
     case 1n++j:
       +next = A.double(bit)
-      l r = plane(j, next, k, p) plane(j, next, A.combine(k, bit), p)
-      l && r
+      plane(j, next, k, p) && plane(j, next, A.combine(k, bit), p)
 
 # A shared address check has the same two possible successes as a
 # direct check. Either the placements match or both slots are padding.
@@ -209,7 +208,7 @@ def block(known: Bool, n: Nat, bit: A.Key, k: A.Key, p: Reflection) -> Bool:
 def verify(+known: Bool, n: Nat, untouched: Bool, +bit: A.Key, +k: A.Key, +p: Reflection, +w: Nat, +cache: B.Stock, +all: Q.Ranks, +y: Q.Ranks) -> Bool:
   match n untouched:
     case d True{}: block(known, d, bit, k, p)
-    case 0n False{}: P.check(all, vertex(w, target(p), cache, k), y)
+    case 0n False{}: P.check(all, vertex(y, w, target(p), cache, k), y)
     case 1n++j False{}:
       +next = A.double(bit)
       +other = A.combine(k, bit)
@@ -310,9 +309,9 @@ def step(+n: Nat, +untouched: Bool, +bit: A.Key, +k: A.Key, +p: Reflection, +w: 
       transfer(d, bit, k, p, h, Q.project(1n+f, x), cert, yes, original)
     case 0n False{}:
       +s = target(p)
-      +v = vertex(w, s, cache, k)
+      +v = vertex(y, w, s, cache, k)
       %P.step(f, h, all, v, y, below, yes) : {_ == T.Uniform{B.slot(s, 64, h, k)} : T.Table}
-      Layers.vertex_correct(Layers.enabled(s, k), w, s, 64, cache, k, h, Q.project(f, all),
+      Layers.vertex_correct(Q.immediate(y), Layers.enabled(s, k), w, s, 64, cache, k, h, Q.project(f, all),
         Equal.sym(Bool, Layers.enabled(s, k), I.enabled(s, k), Layers.enabled_exact(s, k)), below, prev, sound)
     case 1n++j False{}:
       (left, right) = original
@@ -350,7 +349,7 @@ def check(+p: Reflection, +w: Nat, cache: B.Stock, +y: Q.Ranks) -> Bool:
     case Reflection{+f, +r, True{}, +s, +t}: verify(reuse(w, f, r, s, t), w, False{}, A.one(), A.zero(), p, w, cache, y, y)
 
 def patched(+n: Nat, +h: Nat, +p: Reflection, +w: Nat, +cache: B.Stock, +x: Q.Ranks, +y: Q.Ranks, +cert: Certified(p),
-          +fits: {Layers.horizon(n, h) == True{} : Bool}, +base: {P.check(x, graph(w, source(p), cache), x) == True{} : Bool},
+          +fits: {Layers.horizon(n, h) == True{} : Bool}, +base: {P.check(x, graph(x, w, source(p), cache), x) == True{} : Bool},
           +links: Related(w, False{}, A.one(), A.zero(), x, y), +yes: {verify(False{}, w, False{}, A.one(), A.zero(), p, w, cache, y, y) == True{} : Bool}, +sound: B.Sound(cache)) ->
     B.Valid(w, target(p), 64, h, Q.project(n, y)):
   match n:
@@ -365,7 +364,7 @@ def patched(+n: Nat, +h: Nat, +p: Reflection, +w: Nat, +cache: B.Stock, +x: Q.Ra
         patched(j, 1n+h, p, w, cache, x, y, cert, K.and_right(under, tail, fits), base, links, yes, sound), sound)
 
 def valid(+n: Nat, +h: Nat, +p: Reflection, +w: Nat, +cache: B.Stock, +x: Q.Ranks, +y: Q.Ranks, +cert: Certified(p), link: Shared(p, w, x, y),
-          +fits: {Layers.horizon(n, h) == True{} : Bool}, +base: {P.check(x, graph(w, source(p), cache), x) == True{} : Bool},
+          +fits: {Layers.horizon(n, h) == True{} : Bool}, +base: {P.check(x, graph(x, w, source(p), cache), x) == True{} : Bool},
           +yes: {check(p, w, cache, y) == True{} : Bool}, +sound: B.Sound(cache)) ->
     B.Valid(w, target(p), 64, h, Q.project(n, y)):
   match p:

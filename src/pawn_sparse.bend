@@ -1,4 +1,6 @@
 import Base
+import ../laws/laws.bend as L
+import ../laws/move_rules.bend as C
 import ./small_address.bend as Short
 import ./previous_mover.bend as PreviousMover
 import ./pawn_sparse_cache.bend as Reset
@@ -19,8 +21,11 @@ import ./table_layout.bend as Plane
 import ./wdl_trie.bend as T
 import ./pawn_sparse_index.bend as Z
 
+def read(+c: Cache.Stock, +r: J.Reset) -> L.WDL:
+  Reset.trial(c,r)
+
 def finished(cache: Cache.Stock, xs: J.Pending) -> Four.Edges:
-  J.finish(~Cache.Stock, ~Reset.reset, cache, xs)
+  J.finish(~Cache.Stock, ~read, cache, xs)
 
 def indexed(+castle: Bool, +s: Pawns.Layout, +p: P.Child, k: A.Key, +a: A.Key, t: J.Pending) -> J.Pending:
   +q = Z.target(castle, s, a, 64)
@@ -46,7 +51,7 @@ def indexed_base(+castle: Bool, +s: Pawns.Layout, +p: P.Child, +k: A.Key, +a: A.
   +use = Z.candidate(castle, s, a)
   %permitted(use, b) : {v == D.quiet(P.expand(P.position(p)), k, _, X.equal(P.position(p), q), t) : Four.Edges}
   %Check.equal_exact(p, b) : {v == D.quiet(P.expand(P.position(p)), k, Check.usable(~V.legacy, use, b), _, t) : Four.Edges}
-  J.quiet_exact(~Cache.Stock, ~Reset.reset, cache, p, k, Check.usable(~V.legacy, use, b), Check.equal(p, b), rest)
+  J.quiet_exact(~Cache.Stock, ~read, cache, p, k, Check.usable(~V.legacy, use, b), Check.equal(p, b), rest)
 
 def indexed_exact(+castle: Bool, +s: Pawns.Layout, +p: P.Child, +k: A.Key, +a: A.Key, +cache: Cache.Stock, +rest: J.Pending,
     ok: {PreviousMover.child(p) == True{} : Bool}) ->
@@ -62,57 +67,68 @@ def indexed_exact(+castle: Bool, +s: Pawns.Layout, +p: P.Child, +k: A.Key, +a: A
     D.quiet(v, k, Plane.enabled(l, a), same, t), indexed_base(castle, s, p, k, a, cache, rest),
     J.permitted(p, k, q, on, inside, same, t, ok, {==}))
 
-type Slice is Data:
-  Slice{width: Nat, castle: Bool, layout: Pawns.Layout}
+def route(r: D.Route, c: Bool, s: Pawns.Layout, m: C.Move, p: P.Child) -> A.Key:
+  match r:
+    case D.Local{old}: D.hint(old,m)
+    case D.General{}: Z.child_key(c,s,p)
 
-def edge(width: Nat, +castle: Bool, +s: Pawns.Layout, row: P.Row, t: J.Pending) -> J.Pending:
+def routed(+r: D.Route, +c: Bool, +s: Pawns.Layout, +m: C.Move, +p: P.Child) ->
+    {route(r,c,s,m,p) == D.route(r,Z.layout(c,s),m,P.expand(P.position(p))) : A.Key}:
+  match r:
+    case D.Local{_}: {==}
+    case D.General{}:
+      +v = P.position(p)
+      Equal.trans(A.Key,Z.child_key(c,s,p),Z.key(c,s,v),Plane.key(Z.layout(c,s),P.expand(v)),Z.child_exact(c,s,p),Z.key_exact(c,s,v))
+
+type Slice is Data:
+  Slice{width: Nat, castle: Bool, layout: Pawns.Layout, path: D.Route}
+
+def edge(width: Nat, +castle: Bool, +s: Pawns.Layout, +path: D.Route, row: P.Row, t: J.Pending) -> J.Pending:
   match row:
-    case P.Played{_, child, True{}}:
-      +p = P.position(child)
-      Four.Fixed{p, t}
-    case P.Played{_, +child, False{}}:
-      +k = Z.child_key(castle, s, child)
+    case P.Played{_, child, True{}}: Four.Fixed{child, t}
+    case P.Played{+m, +child, False{}}:
+      +k = route(path,castle,s,m,child)
       indexed(castle, s, child, k, Short.clip(width, k), t)
 
 def step(slice: Slice, row: P.Row, t: J.Pending) -> J.Pending:
   match slice:
-    case Slice{w, c, s}: edge(w, c, s, row, t)
+    case Slice{w, c, s, path}: edge(w, c, s, path, row, t)
 
-def pending(w: Nat, c: Bool, s: Pawns.Layout, xs: P.Rows) -> J.Pending:
-  P.fold(~Slice, ~J.Pending, ~step, Slice{w, c, s}, xs, Four.End{})
+def pending(w: Nat, c: Bool, s: Pawns.Layout, +path: D.Route, xs: P.Rows) -> J.Pending:
+  P.fold(~Slice, ~J.Pending, ~step, Slice{w, c, s, path}, xs, Four.End{})
 
-def empty_exact(+w: Nat, +c: Bool, +s: Pawns.Layout, +xs: P.Rows) ->
-    {J.empty(pending(w, c, s, xs)) == P.no_moves(xs) : Bool}:
+def empty_exact(+w: Nat, +c: Bool, +s: Pawns.Layout, +path: D.Route, +xs: P.Rows) ->
+    {J.empty(pending(w, c, s, path, xs)) == P.no_moves(xs) : Bool}:
   match xs:
     case Nil{}: {==}
     case P.Played{_, _, True{}} <> _: {==}
-    case P.Played{_, +child, False{}} <> +rest:
-      +k = Z.child_key(c, s, child)
+    case P.Played{+m, +child, False{}} <> +rest:
+      +k = route(path,c,s,m,child)
       +a = Short.clip(w, k)
       +q = Z.target(c, s, a, 64)
-      J.played(child, k, Check.usable(~V.legacy, Z.candidate(c, s, a), q), Check.equal(child, q), pending(w, c, s, rest))
+      J.played(child, k, Check.usable(~V.legacy, Z.candidate(c, s, a), q), Check.equal(child, q), pending(w, c, s, path, rest))
 
-def edges(w: Nat, c: Bool, s: Pawns.Layout, cache: Cache.Stock, xs: P.Rows) -> Four.Edges:
-  finished(cache, pending(w, c, s, xs))
+def edges(w: Nat, c: Bool, s: Pawns.Layout, +path: D.Route, cache: Cache.Stock, xs: P.Rows) -> Four.Edges:
+  finished(cache, pending(w, c, s, path, xs))
 
-def exact(+width: Nat, +castle: Bool, +s: Pawns.Layout, +cache: Cache.Stock, +xs: P.Rows, safe: PreviousMover.All(xs)) ->
-    {edges(width, castle, s, cache, xs) == D.edges(width, Z.layout(castle, s), cache, P.dense(xs)) : Four.Edges}:
+def exact(+width: Nat, +castle: Bool, +s: Pawns.Layout, +path: D.Route, +cache: Cache.Stock, +xs: P.Rows, safe: PreviousMover.All(xs), +valid: Cache.Sound(cache)) ->
+    {edges(width, castle, s, path, cache, xs) == D.edges(width, Z.layout(castle, s), path, cache, P.dense(xs)) : Four.Edges}:
   match xs:
     case Nil{}: {==}
     case P.Played{_, +child, True{}} <> +rest:
       (ok, good) = safe
       +p = P.position(child)
-      %Reset.exact(cache, p, ok) : {edges(width, castle, s, cache, xs) == Four.Fixed{_, D.edges(width, Z.layout(castle, s), cache, P.dense(rest))} : Four.Edges}
-      Equal.cong(Four.Edges, Four.Edges, t => Four.Fixed{Reset.reset(cache, p), t}, edges(width, castle, s, cache, rest), D.edges(width, Z.layout(castle, s), cache, P.dense(rest)), exact(width, castle, s, cache, rest, good))
-    case P.Played{_, +child, False{}} <> +rest:
+      %Reset.trial_exact(cache, child, ok, valid) : {edges(width, castle, s, path, cache, xs) == Four.Fixed{_, D.edges(width, Z.layout(castle, s), path, cache, P.dense(rest))} : Four.Edges}
+      Equal.cong(Four.Edges, Four.Edges, t => Four.Fixed{Reset.trial(cache, child), t}, edges(width, castle, s, path, cache, rest), D.edges(width, Z.layout(castle, s), path, cache, P.dense(rest)), exact(width, castle, s, path, cache, rest, good, valid))
+    case P.Played{+m, +child, False{}} <> +rest:
       (ok, good) = safe
       +p = P.position(child)
       +q = P.expand(p)
       +l = Z.layout(castle, s)
-      +k = Z.child_key(castle, s, child)
+      +k = route(path,castle,s,m,child)
       +a = T.address(width, A.one(), A.zero(), k)
-      +t = edges(width, castle, s, cache, rest)
-      %Equal.trans(A.Key, k, Z.key(castle, s, p), Plane.key(l, q), Z.child_exact(castle, s, child), Z.key_exact(castle, s, p)) : {edges(width, castle, s, cache, xs) == D.quiet(q, _, Plane.enabled(l, T.address(width, A.one(), A.zero(), _)), I.same_position(G.clocked(q, 0n), Plane.position(l, T.address(width, A.one(), A.zero(), _), 64, 0n)), D.edges(width, l, cache, P.dense(rest))) : Four.Edges}
-      %exact(width, castle, s, cache, rest, good) : {edges(width, castle, s, cache, xs) == D.quiet(q, k, Plane.enabled(l, a), I.same_position(G.clocked(q, 0n), Plane.position(l, a, 64, 0n)), _) : Four.Edges}
-      %Short.clipped(width, k) : {edges(width, castle, s, cache, xs) == D.quiet(q, k, Plane.enabled(l, _), I.same_position(G.clocked(q, 0n), Plane.position(l, _, 64, 0n)), t) : Four.Edges}
-      indexed_exact(castle, s, child, k, Short.clip(width, k), cache, pending(width, castle, s, rest), ok)
+      +t = edges(width, castle, s, path, cache, rest)
+      %routed(path,castle,s,m,child) : {edges(width, castle, s, path, cache, xs) == D.quiet(q, _, Plane.enabled(l, T.address(width, A.one(), A.zero(), _)), I.same_position(G.clocked(q, 0n), Plane.position(l, T.address(width, A.one(), A.zero(), _), 64, 0n)), D.edges(width, l, path, cache, P.dense(rest))) : Four.Edges}
+      %exact(width, castle, s, path, cache, rest, good, valid) : {edges(width, castle, s, path, cache, xs) == D.quiet(q, k, Plane.enabled(l, a), I.same_position(G.clocked(q, 0n), Plane.position(l, a, 64, 0n)), _) : Four.Edges}
+      %Short.clipped(width, k) : {edges(width, castle, s, path, cache, xs) == D.quiet(q, k, Plane.enabled(l, _), I.same_position(G.clocked(q, 0n), Plane.position(l, _, 64, 0n)), t) : Four.Edges}
+      indexed_exact(castle, s, child, k, Short.clip(width, k), cache, pending(width, castle, s, path, rest), ok)

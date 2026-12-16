@@ -1,4 +1,5 @@
 import Base
+import ./sparse_attacks.bend as Attacks
 import ./capture_hint.bend as Hint
 import ./four_man_index.bend as I
 import ./four_man_material.bend as M
@@ -21,7 +22,7 @@ import ./move_exact.bend as E
 import ./kvk_move.bend as Move
 
 # A winning pawn move settles the node at every clock below 100.
-# Try a push first when the pawn has support or is about to promote.
+# Where the proposal predicts an immediate win, try a capture or push.
 # A blocked push, a draw or any other miss keeps the full move search.
 def advance(+white: Bool, a: U32, +b: U32) -> Maybe<&2, C.Move>:
   last = U32.is_eq(C.rank(b), C.choose(white, 7, 0))
@@ -36,10 +37,10 @@ def reply(capture: Bool, close: Bool, +w: Bool, king: U32, +a: U32, b: U32) -> M
   match capture close:
     case True{} _: advance(w, a, b)
     case False{} True{}: Some{C.Step{king, b, 0}}
-    case False{} False{}: push(U32.is_eq(C.rank(a), C.choose(w, 6, 1)), w, a)
+    case False{} False{}: push(True{}, w, a)
 
 def opposed(+w: Bool, +king: U32, +a: U32, +b: U32) -> Maybe<&2, C.Move>:
-  reply(C.attacks_from([], w, C.Pawn{}, a, b), C.attacks_from([], w, C.King{}, king, b), w, king, a, b)
+  reply(Attacks.attack([], w, C.Pawn{}, a, b), Attacks.attack([], w, C.King{}, king, b), w, king, a, b)
 
 def pawns(together: Bool, ours: Bool, +w: Bool, raw: U32, a: U32, b: U32) -> Maybe<&2, C.Move>:
   match together ours:
@@ -59,16 +60,17 @@ def choose(s: PI.Layout, +w: Bool, raw: U32) -> Maybe<&2, C.Move>:
     case PI.WithPawn{+v, a, c, b}: pawns(Bool.not(Bool.xor(v, c)), Bool.not(Bool.xor(w, v)), w, raw, a, b)
     case PI.WithPiece{+v, a, c, x}: companion(Bool.not(Bool.xor(v, c)), Bool.not(Bool.xor(w, v)), w, raw, a, x)
 
-def plan(+s: Plane.Layout, k: A.Key) -> Maybe<&2, C.Move>:
-  match s:
-    case Plane.Layout{_, Plane.FixedPawns{l}}:
+def plan(+s: Plane.Layout, fast: Bool, k: A.Key) -> Maybe<&2, C.Move>:
+  match s fast:
+    case Plane.Layout{_, Plane.FixedPawns{l}} True{}:
       +raw = A.low(Plane.board_key(s, k))
       choose(l, U32.is_ne(U32.and(raw, 1), 0), raw)
-    case Plane.Layout{_, Plane.Grouped{_, _}}: None{}
+    case Plane.Layout{_, Plane.FixedPawns{_}} False{}: None{}
+    case Plane.Layout{_, Plane.Grouped{_, _}} _: None{}
 
 def quick(c: Cache.Stock, xs: S.Rows) -> Bool:
   match xs:
-    case S.Played{m, q, True{}} <> _: Z.loss(Reset.trial(c, m, q))
+    case S.Played{_, q, True{}} <> _: Z.loss(Reset.trial(c, q))
     case _: False{}
 
 def test(c: Cache.Stock, p: S.Position, candidate: Maybe<&2, C.Move>) -> Bool:
@@ -92,10 +94,10 @@ def decisive_exact(+c: Cache.Stock, +xs: S.Rows, safe: Previous.All(xs), good: C
   match xs:
     case Nil{}: {==}
     case S.Played{_, _, False{}} <> _: {==}
-    case S.Played{+m, +q, True{}} <> _:
+    case S.Played{_, +q, True{}} <> _:
       (ok, _) = safe
       +p = S.position(q)
-      Equal.cong(L.WDL, Bool, Z.loss, Reset.trial(c, m, q), Cache.reset(c, S.expand(p)), Reset.trial_exact(c, m, q, ok, good))
+      Equal.cong(L.WDL, Bool, Z.loss, Reset.trial(c, q), Cache.reset(c, S.expand(p)), Reset.trial_exact(c, q, ok, good))
 
 def tested(+c: Cache.Stock, +p: S.Position, +candidate: Maybe<&2, C.Move>, good: Cache.Sound(c)) ->
     {test(c, p, candidate) == found(c, S.expand(p), candidate) : Bool}:

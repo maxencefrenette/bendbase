@@ -14,17 +14,20 @@ import ./three_man_value.bend as V
 import ./four_man_value.bend as F
 import ./kvk_move.bend as Move
 
+def verdict(+limit: Bool, +a: Bool, +b: Bool, +x: Bool, +y: Bool, safe: {a == b : Bool}, no_moves: {x == y : Bool}) ->
+    {V.terminal_value(limit,Bool.not(a) && x) == V.terminal_value(limit,Bool.not(b) && y) : L.WDL}:
+  %safe : {V.terminal_value(limit,Bool.not(a) && x) == V.terminal_value(limit,Bool.not(_) && y) : L.WDL}
+  %no_moves : {V.terminal_value(limit,Bool.not(a) && x) == V.terminal_value(limit,Bool.not(a) && _) : L.WDL}
+  {==}
+
 def terminal(+f: U32, +g: U32, +r: Bool, +a: C.Board, +b: C.Board, +w: Bool, +h: Nat, +ep: U32, +ok: S.Good(f, g), +boards: B.Match(f, r, a, b)) ->
     {V.terminal(M.position(a, w, h, ep)) == V.terminal(M.position(b, B.color(r, w), h, S.ep(f, ep))) : L.WDL}:
   +p = M.position(a, w, h, ep)
   +v = B.color(r, w)
   +q = M.position(b, v, h, S.ep(f, ep))
   +limit = Nat.is_lt(h, 100n)
-  %A.safe(f, g, r, a, b, w, ok, boards) :
-    {V.terminal(p) == V.terminal_value(limit, Bool.not(_) && L.no_moves(V.moves(q))) : L.WDL}
-  %Fold.empty(f, g, r, a, b, w, h, ep, ok, boards) :
-    {V.terminal(p) == V.terminal_value(limit, L.in_check(p) && _) : L.WDL}
-  {==}
+  verdict(limit,C.king_safe(64n,a,w),C.king_safe(64n,b,v),L.no_moves(V.moves(p)),L.no_moves(V.moves(q)),
+    A.safe(f,g,r,a,b,w,ok,boards),Fold.empty(f,g,r,a,b,w,h,ep,ok,boards))
 
 def active(+f: U32, +g: U32, +r: Bool, +a: C.Board, +b: C.Board, +w: Bool, +h: Nat, +ep: U32, +ok: S.Good(f, g), +boards: B.Match(f, r, a, b)) ->
     {V.live(M.position(a, w, h, ep)) == V.live(M.position(b, B.color(r, w), h, S.ep(f, ep))) : Bool}:

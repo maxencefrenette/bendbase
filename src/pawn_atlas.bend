@@ -1,4 +1,5 @@
 import Base
+import ./mapped_placement.bend as Placed
 import ./board_symmetry.bend as S
 import ./square_range.bend as R
 import ./king_safety.bend as K
@@ -61,7 +62,7 @@ def applies(+f: U32, +r: Bool, +s: P.Layout, +t: P.Layout) -> Bool:
     case P.WithPiece{+w, a, v, x} P.WithPiece{+b, d, u, y}:
       (Bool.not(P.wing(s)) && Bool.not(P.mirrored(s))) &&
         ((S.same(P.wing(t), S.bit(f, 1)) && S.same(P.mirrored(t), r)) &&
-          (X.aligned(f, r, a, d, Match.pawn(w), Match.pawn(b)) &&
+          (Placed.aligned(f, r, a, d, Match.pawn(w), Match.pawn(b)) &&
             B.related(f, r, Match.officer(v, x), Match.officer(u, y))))
     case _ _: False{}
 
@@ -86,12 +87,12 @@ def swap(+x: Bool, +y: Bool) -> {x && y == y && x : Bool}:
 
 def pair(+f: U32, +r: Bool, +a: U32, +b: U32, +k: U32, +x: U32, +y: U32, +ok: S.Good(f, S.inverse(f)),
          +p: {maps(f, a, b) == True{} : Bool},
-         +both: {X.two(f, r, white(k), black(k), x, y, X.king(True{}), X.king(False{}), X.king(Bool.not(r)), X.king(r)) == True{} : Bool}) ->
+         +both: {Placed.two(f, r, white(k), black(k), x, y, Placed.king(True{}), Placed.king(False{}), Placed.king(Bool.not(r)), Placed.king(r)) == True{} : Bool}) ->
     {P.clear_of_kings(a, k) == U32.is_ne(b, x) && U32.is_ne(b, y) : Bool}:
   +l = maps(f, white(k), x)
   +h = maps(f, black(k), y)
-  +c = B.related(f, r, X.king(True{}), X.king(Bool.not(r)))
-  +d = B.related(f, r, X.king(False{}), X.king(r))
+  +c = B.related(f, r, Placed.king(True{}), Placed.king(Bool.not(r)))
+  +d = B.related(f, r, Placed.king(False{}), Placed.king(r))
   +one = K.and_left(l, c, K.and_left(l && c, h && d, both))
   +two = K.and_left(h, d, K.and_right(l && c, h && d, both))
   %unchanged(f, a, white(k), b, x, ok, p, one) : {P.clear_of_kings(a, k) == _ && U32.is_ne(b, y) : Bool}
@@ -105,7 +106,7 @@ def kings(+f: U32, +r: Bool, +a: U32, +b: U32, +k: U32, +j: U32, ok: S.Good(f, S
     case False{}: pair(f, r, a, b, k, white(j), black(j), ok, p, yes)
     case True{}:
       +d = Bool.not(S.same_index(white(j), black(j)))
-      +e = X.two(f, r, white(k), black(k), black(j), white(j), X.king(True{}), X.king(False{}), X.king(False{}), X.king(True{}))
+      +e = Placed.two(f, r, white(k), black(k), black(j), white(j), Placed.king(True{}), Placed.king(False{}), Placed.king(False{}), Placed.king(True{}))
       %swap(U32.is_ne(b, black(j)), U32.is_ne(b, white(j))) : {P.clear_of_kings(a, k) == _ : Bool}
       pair(f, r, a, b, k, black(j), white(j), ok, p, K.and_right(d, e, yes))
 
@@ -141,7 +142,7 @@ def matched(+f: U32, +r: Bool, +s: P.Layout, +t: P.Layout, +k: U32, +j: U32) -> 
 
 def decision(+f: U32, +r: Bool, +w: Bool, +a: U32, +v: Bool, +x: M.Piece, +b: Bool, +d: U32, +u: Bool, +y: M.Piece,
              +k: U32, +j: U32, +on: Bool, +ok: S.Good(f, S.inverse(f)), eq: {separate(k) == on : Bool},
-             +layout: {X.aligned(f, r, a, d, Match.pawn(w), Match.pawn(b)) &&
+             +layout: {Placed.aligned(f, r, a, d, Match.pawn(w), Match.pawn(b)) &&
                B.related(f, r, Match.officer(v, x), Match.officer(u, y)) == True{} : Bool},
              +yes: {inspect(on, f, r, k, j) == True{} : Bool}) ->
     Evidence(matched(f, r, P.WithPiece{w, a, v, x}, P.WithPiece{b, d, u, y}, k, j),
@@ -152,7 +153,7 @@ def decision(+f: U32, +r: Bool, +w: Bool, +a: U32, +v: Bool, +x: M.Piece, +b: Bo
         Equal.cong(Bool, Bool, e => free(e, d, j) && True{}, separate(j), False{}, K.not_true(separate(j), yes)))}
     case True{}:
       +piece = B.related(f, r, Match.officer(v, x), Match.officer(u, y))
-      +pawn = X.aligned(f, r, a, d, Match.pawn(w), Match.pawn(b))
+      +pawn = Placed.aligned(f, r, a, d, Match.pawn(w), Match.pawn(b))
       +p = K.and_left(pawn, piece, layout)
       +q = K.and_right(pawn, piece, layout)
       +side = turn(r, k, j)
@@ -232,7 +233,7 @@ def entry(+f: U32, +r: Bool, +s: P.Layout, +t: P.Layout, +key: A.Key, ok: S.Good
       +home = Bool.not(P.wing(s)) && Bool.not(P.mirrored(s))
       +file = S.same(P.wing(t), S.bit(f, 1))
       +color = S.same(P.mirrored(t), r)
-      +layout = X.aligned(f, r, a, d, Match.pawn(w), Match.pawn(b)) && B.related(f, r, Match.officer(v, x), Match.officer(u, y))
+      +layout = Placed.aligned(f, r, a, d, Match.pawn(w), Match.pawn(b)) && B.related(f, r, Match.officer(v, x), Match.officer(u, y))
       +base = K.and_left(home, (file && color) && layout, allowed)
       +away = K.and_right(home, (file && color) && layout, allowed)
       +goal = K.and_left(file && color, layout, away)

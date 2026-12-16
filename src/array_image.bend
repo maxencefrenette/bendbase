@@ -29,15 +29,26 @@ def image(a: Array<U32>) -> Saved(a):
     case ALeaf{x}: (Item{x}, {==})
     case ANode{l, r}: pair(l, r, image(l), image(r))
 
-def size(m: Snapshot) -> U32:
+# Accumulating the width makes every read tail recursive. Snapshots
+# are erased in production but share a lookup type with packed tables.
+def measure(m: Snapshot, +w: U32) -> U32:
   match m:
-    case Item{_}: 1
-    case Pairing{l, _}: U32.shl(size(l))
+    case Item{_}: w
+    case Pairing{l,_}: measure(l,U32.shl(w))
+
+def size(m: Snapshot) -> U32: measure(m,1)
+
+def doubled(+m: Snapshot, +w: U32) -> {measure(m,U32.shl(w)) == U32.shl(measure(m,w)) : U32}:
+  match m:
+    case Item{_}: {==}
+    case Pairing{+l,_}: doubled(l,U32.shl(w))
 
 def sized(+m: Snapshot) -> {Array.size(U32, restore(m)) == (restore(m), size(m)) : Array<U32> & U32}:
   match m:
     case Item{_}: {==}
     case Pairing{+l, +r}:
+      %Equal.sym(U32,measure(l,U32.shl(1)),U32.shl(size(l)),doubled(l,1)) :
+        {Array.size(U32,restore(m)) == (restore(m),_) : Array<U32> & U32}
       Equal.cong(Array<U32> & U32, Array<U32> & U32, v => Array.size.node(U32, restore(r), v),
         Array.size(U32, restore(l)), (restore(l), size(l)), sized(l))
 

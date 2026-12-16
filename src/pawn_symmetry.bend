@@ -1,4 +1,5 @@
 import Base
+import ./mapped_placement.bend as Placed
 import ./sparse_safety.bend as Safe
 import ../laws/move_rules.bend as C
 import ../laws/laws.bend as L
@@ -27,11 +28,11 @@ def officer(w: Bool, k: Officer.Piece) -> C.Cell: C.Man{w, Officer.kind(k)}
 
 def extras(+f: U32, +r: Bool, s: P.Layout, t: P.Layout, k: U32, j: U32) -> Bool:
   match s t:
-    case P.Solo{w, a} P.Solo{v, b}: Four.aligned(f, r, a, b, pawn(w), pawn(v))
+    case P.Solo{w, a} P.Solo{v, b}: Placed.aligned(f, r, a, b, pawn(w), pawn(v))
     case P.WithPiece{w, a, m, x} P.WithPiece{v, b, n, y}:
-      Four.two(f, r, a, Index.square(k, 13n), b, Index.square(j, 13n), pawn(w), officer(m, x), pawn(v), officer(n, y))
+      Placed.two(f, r, a, Index.square(k, 13n), b, Index.square(j, 13n), pawn(w), officer(m, x), pawn(v), officer(n, y))
     case P.WithPawn{w, +a, m, x} P.WithPawn{v, +b, n, y}:
-      Four.compare(U32.is_ne(S.square(f, a), b), f, r, a, x, b, y, pawn(w), pawn(m), pawn(v), pawn(n))
+      Placed.compare(U32.is_ne(S.square(f, a), b), f, r, a, x, b, y, pawn(w), pawn(m), pawn(v), pawn(n))
     case _ _: False{}
 
 def board(+s: P.Layout, +k: U32) -> C.Board: P.extras(s, P.kings(k), k)
@@ -44,11 +45,11 @@ def added(+f: U32, +g: U32, +r: Bool, +s: P.Layout, +t: P.Layout, +k: U32, +j: U
           ok: S.Good(f, g), base: B.Match(f, r, P.kings(k), P.kings(j)), yes: {extras(f, r, s, t, k, j) == True{} : Bool}) ->
     B.Match(f, r, board(s, k), board(t, j)):
   match s t:
-    case P.Solo{+w, +a} P.Solo{+v, +b}: Four.put(f, g, r, P.kings(k), P.kings(j), a, b, pawn(w), pawn(v), ok, base, yes)
+    case P.Solo{+w, +a} P.Solo{+v, +b}: Placed.put(f, g, r, P.kings(k), P.kings(j), a, b, pawn(w), pawn(v), ok, base, yes)
     case P.WithPiece{+w, +a, +m, +x} P.WithPiece{+v, +b, +n, +y}:
-      Four.placed(f, g, r, P.kings(k), P.kings(j), a, Index.square(k, 13n), b, Index.square(j, 13n), pawn(w), officer(m, x), pawn(v), officer(n, y), ok, base, yes)
+      Placed.placed(f, g, r, P.kings(k), P.kings(j), a, Index.square(k, 13n), b, Index.square(j, 13n), pawn(w), officer(m, x), pawn(v), officer(n, y), ok, base, yes)
     case P.WithPawn{+w, +a, +m, +x} P.WithPawn{+v, +b, +n, +y}:
-      Four.compared(U32.is_ne(S.square(f, a), b), f, g, r, P.kings(k), P.kings(j), a, x, b, y, pawn(w), pawn(m), pawn(v), pawn(n), ok, base, yes)
+      Placed.compared(U32.is_ne(S.square(f, a), b), f, g, r, P.kings(k), P.kings(j), a, x, b, y, pawn(w), pawn(m), pawn(v), pawn(n), ok, base, yes)
     case P.Solo{_, _} P.WithPiece{_, _, _, _}: unmatched(f, r, s, t, k, j, yes)
     case P.Solo{_, _} P.WithPawn{_, _, _, _}: unmatched(f, r, s, t, k, j, yes)
     case P.WithPiece{_, _, _, _} P.Solo{_, _}: unmatched(f, r, s, t, k, j, yes)
@@ -64,8 +65,8 @@ def matched(+f: U32, +g: U32, +r: Bool, +s: P.Layout, +t: P.Layout, +k: U32, +j:
     B.Match(f, r, board(s, k), board(t, j)):
   +kings = Four.kings_ok(f, r, k, j)
   +placed = extras(f, r, s, t, k, j)
-  base = Four.compared(r, f, g, r, Four.blank(), Four.blank(), Index.square(k, 1n), Index.square(k, 7n), Index.square(j, 1n), Index.square(j, 7n),
-    Four.king(True{}), Four.king(False{}), Four.king(True{}), Four.king(False{}), ok, Four.empty(f, r), K.and_left(kings, placed, yes))
+  base = Placed.compared(r, f, g, r, Placed.blank(), Placed.blank(), Index.square(k, 1n), Index.square(k, 7n), Index.square(j, 1n), Index.square(j, 7n),
+    Placed.king(True{}), Placed.king(False{}), Placed.king(True{}), Placed.king(False{}), ok, Placed.empty(f, r), K.and_left(kings, placed, yes))
   added(f, g, r, s, t, k, j, ok, base, K.and_right(kings, placed, yes))
 
 def mobile(c: Bool, s: P.Layout, a: A.Key) -> U32: A.low(I.board_key(Z.layout(c, s), a))

@@ -2,7 +2,6 @@ import Base
 import ../laws/move_rules.bend as C
 import ./sparse_board.bend as B
 import ./sparse_safety.bend as Safe
-import ./sparse_attacks.bend as A
 import ./board_attacks.bend as Lines
 import ./board_symmetry.bend as Colors
 import ./occupied_squares.bend as S
@@ -68,24 +67,35 @@ def prepare(t: H.Cleared, w: Bool, k: C.KindOfMan) -> Threat:
     case H.Slots{s} C.King{}: scan(~Fixed.Slot<Fixed.Slot<Nat>>, ~pair, Bool.not(w), s, 64n, 0, NoneSeen{})
     case _ _: Unknown{}
 
+# Test the attack pattern before looking for blockers. All sliding
+# pieces with no alignment can be dismissed without walking a ray.
+def reaches(w: Bool, k: C.KindOfMan, +a: U32, +b: U32) -> Bool:
+  match k:
+    case C.King{}: U32.is_eq(U32.max(C.delta(C.file(a),C.file(b)),C.delta(C.rank(a),C.rank(b))),1)
+    case C.Knight{}: U32.is_eq(U32.mul(C.delta(C.file(a),C.file(b)),C.delta(C.rank(a),C.rank(b))),2)
+    case C.Pawn{}: U32.is_eq(C.delta(C.file(a),C.file(b)),1) && C.advance(w,a,b,1)
+    case C.Bishop{}: Lines.diagonal(a,b)
+    case C.Rook{}: Lines.straight(a,b)
+    case C.Queen{}: Lines.queen_line(a,b)
+
 def danger(threat: Threat, +v: Bool, +d: U32) -> Bool:
   match threat:
     case NoneSeen{}: False{}
-    case One{a, k}: A.attack([], v, k, a, d)
-    case Two{a, k, b, l}: A.attack([], v, k, a, d) || A.attack([], v, l, b, d)
-    case Three{a, k, b, l, c, m}: A.attack([], v, k, a, d) || A.attack([], v, l, b, d) || A.attack([], v, m, c, d)
+    case One{a, k}: reaches(v, k, a, d)
+    case Two{a, k, b, l}: reaches(v, k, a, d) || reaches(v, l, b, d)
+    case Three{a, k, b, l, c, m}: reaches(v, k, a, d) || reaches(v, l, b, d) || reaches(v, m, c, d)
     case Unknown{}: True{}
 
 def clear(threat: Threat, w: Bool, b: U32) -> Bool: Bool.not(danger(threat, Bool.not(w), b))
 
-def miss(+on: Bool, +board: C.Board, +a: U32, +b: U32, no: {A.line(on, [], a, b) == False{} : Bool}) ->
+def miss(+on: Bool, +board: C.Board, +a: U32, +b: U32, no: {on == False{} : Bool}) ->
     {Lines.line(on, board, a, b) == False{} : Bool}:
   match on:
     case False{}: {==}
     case True{}: Empty.absurd({Lines.line(True{}, board, a, b) == False{} : Bool}, Move.absurd_bool(Equal.sym(Bool, True{}, False{}, no)))
 
 def missed(+t: C.Board, +w: Bool, +k: C.KindOfMan, +a: U32, +b: U32,
-    no: {A.attack([], w, k, a, b) == False{} : Bool}) ->
+    no: {reaches(w, k, a, b) == False{} : Bool}) ->
     {Lines.attacks(t, w, k, a, b) == False{} : Bool}:
   match k:
     case C.Bishop{}: miss(Lines.diagonal(a, b), t, a, b, no)
@@ -97,13 +107,13 @@ def missed(+t: C.Board, +w: Bool, +k: C.KindOfMan, +a: U32, +b: U32,
 
 def pushed(+acc: Threat, +s: U32, +k: C.KindOfMan, +who: Bool, +d: U32,
     no: {danger(push(acc, s, k), who, d) == False{} : Bool}) ->
-    {danger(acc, who, d) || A.attack([], who, k, s, d) == False{} : Bool}:
+    {danger(acc, who, d) || reaches(who, k, s, d) == False{} : Bool}:
   match acc:
     case NoneSeen{}: no
     case One{_, _}: no
     case Two{_, _, _, _}: no
     case Three{_, _, _, _, _, _}:
-      Empty.absurd({danger(acc, who, d) || A.attack([], who, k, s, d) == False{} : Bool},
+      Empty.absurd({danger(acc, who, d) || reaches(who, k, s, d) == False{} : Bool},
         Move.absurd_bool(Equal.sym(Bool, True{}, False{}, no)))
     case Unknown{}: no
 
@@ -119,7 +129,7 @@ def previous(+acc: Threat, +on: Bool, +s: U32, +k: C.KindOfMan, +who: Bool, +d: 
     case False{}:
       %absent(C.is_king(k), acc, who, d, no) : {danger(friendly(_, acc), who, d) == False{} : Bool}
       no
-    case True{}: K.or_left(danger(acc, who, d), A.attack([], who, k, s, d), pushed(acc, s, k, who, d, no))
+    case True{}: K.or_left(danger(acc, who, d), reaches(who, k, s, d), pushed(acc, s, k, who, d, no))
 
 def Valid(acc: Threat, xs: S.Men, t: C.Board, +who: Bool, +d: U32) -> Type:
   {danger(acc, who, d) == False{} : Bool} -> {Safe.attacked(xs, t, who, d) == False{} : Bool}
@@ -132,7 +142,7 @@ def inserted(+acc: Threat, +xs: S.Men, +t: C.Board, +who: Bool, +d: U32, +v: Boo
     case False{}: valid(previous(acc, False{}, s, k, who, d, no))
     case True{}:
       +old = danger(acc, who, d)
-      +check = A.attack([], who, k, s, d)
+      +check = reaches(who, k, s, d)
       +neither = pushed(acc, s, k, who, d, no)
       +head = missed(t, who, k, s, d, K.or_right(old, check, neither))
       %Equal.sym(Bool, v, who, Colors.agree(v, who, eq)) :

@@ -105,10 +105,20 @@ def terminal_exact(+check: Bool, +b: B.Board, +w: Bool, +r: U32, +ep: U32) ->
       {==}
 
 # Only a checked king can be mated after capturing the last officer.
+def bare(check: Bool, p: S.Position) -> D.Edge:
+  match check:
+    case True{}: D.Other{board(p), True{}}
+    case False{}: D.Fixed{L.Draw{}}
+
 def capture(+p: S.Position, live: Bool) -> D.Edge:
-  match p live:
-    case _ True{}: D.Other{board(p), True{}}
-    case S.Pos{b, w, r, ep, _} False{}: D.Fixed{terminal(S.checked(p), S.Pos{b, w, r, ep, 0n})}
+  match live:
+    case True{}: D.Other{board(p), True{}}
+    case False{}: bare(S.checked(p), p)
+
+def bare_exact(+check: Bool, +p: S.Position) -> {bare(check,p) == D.bare(check,S.expand(p)) : D.Edge}:
+  match check:
+    case False{}: {==}
+    case True{}: Equal.cong(C.Position,D.Edge,q => D.Other{q,True{}},board(p),S.expand(p),board_exact(p))
 
 def captured(+p: S.Position, +live: Bool) ->
     {capture(p, live) == D.capture(S.expand(p), live) : D.Edge}:
@@ -116,11 +126,9 @@ def captured(+p: S.Position, +live: Bool) ->
     case _ True{}:
       %board_exact(p) : {capture(p, True{}) == D.Other{_, True{}} : D.Edge}
       {==}
-    case S.Pos{+b, +w, +r, +ep, _} False{}:
-      +q = {S.Pos{b, w, r, ep, 0n} : S.Position}
-      %S.checked_exact(p) : {capture(p, False{}) == D.Fixed{D.terminal(_, S.expand(q))} : D.Edge}
-      Equal.cong(L.WDL, D.Edge, v => D.Fixed{v}, terminal(S.checked(p), q), D.terminal(S.checked(p), S.expand(q)),
-        terminal_exact(S.checked(p), b, w, r, ep))
+    case S.Pos{_, _, _, _, _} False{}:
+      %S.checked_exact(p) : {capture(p, False{}) == D.bare(_, S.expand(p)) : D.Edge}
+      bare_exact(S.checked(p),p)
 
 def quiet(q: S.Child, k: U32, yes: Bool) -> D.Edge:
   match yes:
@@ -184,3 +192,44 @@ def exact(+xs: S.Rows) -> {edges(xs) == D.edges(S.dense(xs)) : List<&2, D.Edge>}
     case +r <> +tail:
       %edge_exact(r) : {edges(xs) == _ <> D.edges(S.dense(tail)) : List<&2, D.Edge>}
       Equal.cong(List<&2, D.Edge>, List<&2, D.Edge>, t => edge(r) <> t, edges(tail), D.edges(S.dense(tail)), exact(tail))
+
+
+# The position already occupies the fixed slots. Look for the extra
+# piece there, without allocating a sparse board just for this test.
+def search(~T: Data, ~more: T -> Bool -> Bool, b: Fixed.Slot<T>, seen: Bool) -> Bool:
+  match b seen:
+    case _ True{}: True{}
+    case Fixed.Empty{_} False{}: False{}
+    case Fixed.Held{_,w,k,r} False{}: more(r,M.extra(C.Man{w,k}))
+
+def searched(~T: Data, ~tail: T -> B.Board, ~more: T -> Bool -> Bool, +b: Fixed.Slot<T>, +seen: Bool,
+    rec: @+r:T -> @+v:Bool -> {more(r,v) == contains(tail(r),v) : Bool}) ->
+    {search(~T,~more,b,seen) == contains(Fixed.node(~T,~tail,b),seen) : Bool}:
+  match b seen:
+    case Fixed.Empty{_} True{}: {==}
+    case Fixed.Held{_,_,_,_} True{}: {==}
+    case Fixed.Empty{_} False{}: {==}
+    case Fixed.Held{_,+w,+k,+r} False{}: rec(r,M.extra(C.Man{w,k}))
+
+def stop(n: Nat, seen: Bool) -> Bool: seen
+
+def stopped(+n: Nat, +seen: Bool) -> {stop(n,seen) == contains(Fixed.as0(n),seen) : Bool}:
+  match seen:
+    case True{}: {==}
+    case False{}: {==}
+
+def find1(b: Fixed.Slot<Nat>, seen: Bool) -> Bool: search(~Nat,~stop,b,seen)
+def find2(b: Fixed.Slot<Fixed.Slot<Nat>>, seen: Bool) -> Bool: search(~Fixed.Slot<Nat>,~find1,b,seen)
+def find3(b: Fixed.Three, seen: Bool) -> Bool: search(~Fixed.Slot<Fixed.Slot<Nat>>,~find2,b,seen)
+
+def available(q: Fixed.Target) -> Bool:
+  match q:
+    case Fixed.Target{b,_,_,_}: search(~Fixed.Three,~find3,b,False{})
+
+def available_exact(+q: Fixed.Target) -> {available(q) == active(S.sparse(q)) : Bool}:
+  match q:
+    case Fixed.Target{+b,_,_,_}:
+      searched(~Fixed.Three,~Fixed.as3,~find3,b,False{},+c => +u =>
+        searched(~Fixed.Slot<Fixed.Slot<Nat>>,~Fixed.as2,~find2,c,u,+d => +v =>
+          searched(~Fixed.Slot<Nat>,~Fixed.as1,~find1,d,v,+e => +w =>
+            searched(~Nat,~Fixed.as0,~stop,e,w,stopped))))

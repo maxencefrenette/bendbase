@@ -1,10 +1,13 @@
 import Base
+import ./wave_map.bend as Map
+import ./wave_page.bend as Page
 import ./table_address.bend as Addr
 import ../laws/laws.bend as L
 
 # A constant subtree represents every address below it with a single WDL.
 type Table is Data:
   Uniform{v: L.WDL}
+  Slab{depth: Nat, bit: Addr.Key, prefix: Addr.Key, scheme: Map.Scheme, page: Page.Page}
   Fork{lo: Table, hi: Table}
   Packed{levels_below: Nat, codes: U32}
   Quad{ll: Table, lr: Table, rl: Table, rr: Table}
@@ -59,9 +62,25 @@ def packed_read(n: Nat, +code: U32, +k: Addr.Key) -> L.WDL:
     case 0n: score(code)
     case 1n++j: packed_read(j, section(Addr.odd(k), j, code), Addr.half(k))
 
+def next_prefix(high: Bool, bit: Addr.Key, prefix: Addr.Key) -> Addr.Key:
+  match high:
+    case False{}: prefix
+    case True{}: Addr.combine(prefix, bit)
+
+def address(n: Nat, +bit: Addr.Key, +prefix: Addr.Key, +k: Addr.Key) -> Addr.Key:
+  match n:
+    case 0n: prefix
+    case 1n++d: address(d, Addr.double(bit), next_prefix(Addr.odd(k), bit, prefix), Addr.half(k))
+
+def plane(n: Nat, bit: Addr.Key, prefix: Addr.Key, s: Map.Scheme, t: Page.Page) -> Table:
+  match n:
+    case 0n: Uniform{Map.score(s,t,Addr.low(prefix))}
+    case 1n+j: Slab{j,bit,prefix,s,t}
+
 def child(high: Bool, t: Table) -> Table:
   match high t:
     case _ Uniform{v}: Uniform{v}
+    case h Slab{j,+b,p,s,m}: plane(j,Addr.double(b),next_prefix(h,b,p),s,m)
     case +h Packed{+j, c}: packed(j, section(h, j, c))
     case False{} Fork{l, _}: l
     case True{} Fork{_, r}: r
@@ -73,6 +92,7 @@ def child(high: Bool, t: Table) -> Table:
 def dive(t: Table, +k: Addr.Key, high: Bool, +far: Bool) -> L.WDL:
   match t high far:
     case Uniform{v} _ _: v
+    case Slab{j,b,p,s,m} _ _: Map.score(s,m,Addr.low(address(1n+j,b,p,k)))
     case Packed{j, c} _ _: packed_read(1n+j, c, k)
     case Fork{l, _} False{} _: dive(l, Addr.half(k), far, Addr.odd(Addr.half(Addr.half(k))))
     case Fork{_, r} True{} _: dive(r, Addr.half(k), far, Addr.odd(Addr.half(Addr.half(k))))
@@ -112,6 +132,8 @@ def joined(+a: Table, +b: Table) -> {child(False{}, join(a, b)) == a : Table} & 
     case Packed{_, _} _: ({==}, {==})
     case Uniform{_} Quad{_, _, _, _}: ({==}, {==})
     case Quad{_, _, _, _} _: ({==}, {==})
+    case Uniform{_} Slab{_,_,_,_,_}: ({==},{==})
+    case Slab{_,_,_,_,_} _: ({==},{==})
 
 def grouped(+a: Table, +b: Table) -> {child(False{}, group(a, b)) == a : Table} & {child(True{}, group(a, b)) == b : Table}:
   match a b:
@@ -122,16 +144,8 @@ def grouped(+a: Table, +b: Table) -> {child(False{}, group(a, b)) == a : Table} 
     case Uniform{_} _: joined(a, b)
     case Packed{_, _} _: joined(a, b)
     case Quad{_, _, _, _} _: joined(a, b)
-
-def next_prefix(high: Bool, bit: Addr.Key, prefix: Addr.Key) -> Addr.Key:
-  match high:
-    case False{}: prefix
-    case True{}: Addr.combine(prefix, bit)
-
-def address(n: Nat, +bit: Addr.Key, +prefix: Addr.Key, +k: Addr.Key) -> Addr.Key:
-  match n:
-    case 0n: prefix
-    case 1n++d: address(d, Addr.double(bit), next_prefix(Addr.odd(k), bit, prefix), Addr.half(k))
+    case Fork{_,_} Slab{_,_,_,_,_}: joined(a,b)
+    case Slab{_,_,_,_,_} _: joined(a,b)
 
 def Good(-score: @+key: Addr.Key -> L.WDL, n: Nat, +bit: Addr.Key, +prefix: Addr.Key, +t: Table) -> Data:
   match n:
@@ -173,9 +187,23 @@ def quad_step(+k: Addr.Key, +a: Table, +b: Table, +c: Table, +d: Table, +high: B
     case True{} False{}: {==}
     case True{} True{}: {==}
 
+def plane_read(+n: Nat, +bit: Addr.Key, +prefix: Addr.Key, +s: Map.Scheme, +t: Page.Page, +k: Addr.Key) ->
+    {Map.score(s,t,Addr.low(address(n,bit,prefix,k))) == read(plane(n,bit,prefix,s,t),k) : L.WDL}:
+  match n:
+    case 0n: {==}
+    case 1n+_: {==}
+
 def branch_read(+k: Addr.Key, +t: Table, +high: Bool, is_high: {Addr.odd(k) == high : Bool}) ->
     {read(t, k) == read(child(high, t), Addr.half(k)) : L.WDL}:
   match t high:
+    case Slab{+d,+b,+p,+s,+m} True{}:
+      %Equal.sym(Bool,Addr.odd(k),True{},is_high) :
+        {Map.score(s,m,Addr.low(address(d,Addr.double(b),next_prefix(_,b,p),Addr.half(k)))) == read(child(True{},t),Addr.half(k)) : L.WDL}
+      plane_read(d,Addr.double(b),next_prefix(True{},b,p),s,m,Addr.half(k))
+    case Slab{+d,+b,+p,+s,+m} False{}:
+      %Equal.sym(Bool,Addr.odd(k),False{},is_high) :
+        {Map.score(s,m,Addr.low(address(d,Addr.double(b),next_prefix(_,b,p),Addr.half(k)))) == read(child(False{},t),Addr.half(k)) : L.WDL}
+      plane_read(d,Addr.double(b),next_prefix(False{},b,p),s,m,Addr.half(k))
     case Packed{+j, +c} False{}:
       %Equal.sym(Bool, Addr.odd(k), False{}, is_high) : {packed_read(j, section(_, j, c), Addr.half(k)) == read(packed(j, section(False{}, j, c)), Addr.half(k)) : L.WDL}
       packed_exact(j, section(False{}, j, c), Addr.half(k))

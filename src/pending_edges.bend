@@ -10,14 +10,16 @@ import ./four_man_graph.bend as D
 
 # The move loop emits packed addresses immediately. Only zeroing moves
 # and exceptional positions need to retain a board until lookup.
-def Pending() -> Data: D.Links<S.Position, S.Position>
+def Reset() -> Data: S.Child
+
+def Pending() -> Data: D.Links<Reset, S.Position>
 
 def quiet(q: S.Child, k: A.Key, on: Bool, same: Bool, rest: Pending) -> Pending:
   match on same:
-    case True{} True{}: D.link(~S.Position, ~S.Position, k, rest)
+    case True{} True{}: D.link(~Reset, ~S.Position, k, rest)
     case _ _: D.Other{S.position(q), False{}, rest}
 
-def finish(~X: Data, ~read: @+c:X -> @+p:S.Position -> L.WDL, +cache: X, xs: Pending) -> D.Edges:
+def finish(~X: Data, ~read: @+c:X -> @+p:Reset -> L.WDL, +cache: X, xs: Pending) -> D.Edges:
   match xs:
     case D.End{}: D.End{}
     case D.Indexed{a, t}: D.Indexed{a, finish(~X, ~read, cache, t)}
@@ -28,8 +30,8 @@ def finish(~X: Data, ~read: @+c:X -> @+p:S.Position -> L.WDL, +cache: X, xs: Pen
     case D.Other{p, z, t}: D.Other{S.expand(p), z, finish(~X, ~read, cache, t)}
     case D.Fixed{p, t}: D.Fixed{read(cache, p), finish(~X, ~read, cache, t)}
 
-def packed(~X: Data, ~read: @+c:X -> @+p:S.Position -> L.WDL, +cache: X, +small: Bool, +lo: U32, +hi: U32, +top: U32, +xs: Pending) ->
-    {finish(~X, ~read, cache, D.pack(~S.Position, ~S.Position, small, lo, hi, top, xs)) ==
+def packed(~X: Data, ~read: @+c:X -> @+p:Reset -> L.WDL, +cache: X, +small: Bool, +lo: U32, +hi: U32, +top: U32, +xs: Pending) ->
+    {finish(~X, ~read, cache, D.pack(~Reset, ~S.Position, small, lo, hi, top, xs)) ==
      D.pack(~L.WDL, ~C.Position, small, lo, hi, top, finish(~X, ~read, cache, xs)) : D.Edges}:
   match small xs:
     case False{} _: {==}
@@ -42,12 +44,12 @@ def packed(~X: Data, ~read: @+c:X -> @+p:S.Position -> L.WDL, +cache: X, +small:
     case True{} D.Other{_, _, _}: {==}
     case True{} D.Fixed{_, _}: {==}
 
-def linked(~X: Data, ~read: @+c:X -> @+p:S.Position -> L.WDL, +cache: X, +k: A.Key, +xs: Pending) ->
-    {finish(~X, ~read, cache, D.link(~S.Position, ~S.Position, k, xs)) == D.prepend(k, finish(~X, ~read, cache, xs)) : D.Edges}:
+def linked(~X: Data, ~read: @+c:X -> @+p:Reset -> L.WDL, +cache: X, +k: A.Key, +xs: Pending) ->
+    {finish(~X, ~read, cache, D.link(~Reset, ~S.Position, k, xs)) == D.prepend(k, finish(~X, ~read, cache, xs)) : D.Edges}:
   match k:
     case A.Words{+lo, +hi, +top}: packed(~X, ~read, cache, U32.is_eq(hi, 0) && U32.is_eq(top, 0), lo, hi, top, xs)
 
-def quiet_exact(~X: Data, ~read: @+c:X -> @+p:S.Position -> L.WDL, +cache: X, +q: S.Child, +k: A.Key, +on: Bool, +same: Bool, +rest: Pending) ->
+def quiet_exact(~X: Data, ~read: @+c:X -> @+p:Reset -> L.WDL, +cache: X, +q: S.Child, +k: A.Key, +on: Bool, +same: Bool, +rest: Pending) ->
     {finish(~X, ~read, cache, quiet(q, k, on, same, rest)) == D.quiet(S.expand(S.position(q)), k, on, same, finish(~X, ~read, cache, rest)) : D.Edges}:
   match on same:
     case True{} True{}: linked(~X, ~read, cache, k, rest)
@@ -60,7 +62,7 @@ def empty(xs: Pending) -> Bool:
     case _: False{}
 
 def stored(+small: Bool, +lo: U32, +hi: U32, +top: U32, +xs: Pending) ->
-    {empty(D.pack(~S.Position, ~S.Position, small, lo, hi, top, xs)) == False{} : Bool}:
+    {empty(D.pack(~Reset, ~S.Position, small, lo, hi, top, xs)) == False{} : Bool}:
   match small xs:
     case False{} _: {==}
     case True{} D.End{}: {==}
@@ -73,7 +75,7 @@ def stored(+small: Bool, +lo: U32, +hi: U32, +top: U32, +xs: Pending) ->
     case True{} D.Fixed{_, _}: {==}
 
 def present(+k: A.Key, +rest: Pending) ->
-    {empty(D.link(~S.Position, ~S.Position, k, rest)) == False{} : Bool}:
+    {empty(D.link(~Reset, ~S.Position, k, rest)) == False{} : Bool}:
   match k:
     case A.Words{+lo, +hi, +top}: stored(U32.is_eq(hi, 0) && U32.is_eq(top, 0), lo, hi, top, rest)
 

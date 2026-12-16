@@ -1,14 +1,13 @@
-# Bendbase
-
-Bendbase is a chess endgame tablebase written in Bend 2. The tablebase is provably correct using Bend's proof system. The next goals of the project are to make is as fast, memory-efficient and storage-efficient as Syzygy. For now, this is a WDL-only tablebase.
-
 # Full WDL tablebase through four men
 
-Both generators ran on an Apple M3 Pro with eight threads.
+Each generator ran five times on an Apple M3 Pro with 11 threads. The runs alternated between generators and started with no tables. Peak memory is the highest RSS of any single generator process across the five runs.
 
-| Generator | Wall time | Peak memory (RSS) |
+| Generator | Median wall time | Peak memory (RSS) |
 | --- | ---: | ---: |
-| Bendbase | 2m 27.48s | 3.36 GiB |
-| Syzygy | 18.295s | 94.4 MiB |
+| Bendbase (in memory) | 6.14 s | 88.8 MiB |
+| Syzygy (Rosetta 2) | 15.03 s | 105.9 MiB |
+| Syzygy (local ARM port) | 12.65 s | 134.4 MiB |
 
-Bendbase includes castling and counts results in memory. Syzygy ran under Rosetta 2 and wrote compressed files to disk. Peak memory is the largest resident size of any one generator process.
+Bendbase generated and counted the results in memory, including castling and en passant. Timings exclude compilation and Clang profile training. Training used one untimed generation. The benchmark reuses only the compiled executable.
+
+[Syzygy](https://github.com/syzygy1/tb/tree/0bb8aeee525f364bb750f96df312a1a7c9b54398) also compressed and wrote 35 WDL files. Both builds used a macOS file mapping fix. The local ARM port replaced x86 instructions with native equivalents. Both builds reproduced the same 35 files byte for byte and passed the upstream checksums.

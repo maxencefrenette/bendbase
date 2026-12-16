@@ -49,12 +49,27 @@ def pair(+w: Bool, +a: U32, +v: Bool, +b: U32) -> Keys:
   rest = captures(w, a, v, b, captures(v, b, w, a, []))
   push(w, a, I.One{v, b, C.Pawn{}}, push(v, b, I.One{w, a, C.Pawn{}}, rest))
 
+# A pawn taking the last officer on its promotion square can leave
+# any of the four officer types. Otherwise only the original officer
+# or the original pawn can survive a capture.
+def singles(xs: List<&2,M.Piece>, tail: Keys) -> Keys:
+  match xs:
+    case Nil{}: tail
+    case p <> more: B.single_key(p) <> singles(more,tail)
+
+def survivors(promote: Bool, piece: M.Piece, tail: Keys) -> Keys:
+  match promote:
+    case True{}: singles(Plan.officers(),tail)
+    case False{}: B.single_key(piece) <> tail
+
 # For allied pawns, put the more advanced one first, as in pawn_win.
 def keys(s: I.Layout) -> Keys:
   match s:
     case I.Solo{w, a}: push(w, a, I.Empty{}, [])
-    case I.WithPiece{+w, +a, v, +piece}:
-      push(w, a, I.One{v, 0, M.kind(piece)}, [B.single_key(piece), B.slice_key(I.Solo{w, a}, 64)])
+    case I.WithPiece{+w, +a, +v, +piece}:
+      promote = Bool.xor(w,v) && U32.is_eq(C.rank(a),C.choose(w,6,1))
+      rest = survivors(promote,piece,[B.slice_key(I.Solo{w,a},64)])
+      push(w, a, I.One{v, 0, M.kind(piece)}, rest)
     case I.WithPawn{True{}, a, True{}, b}: pair(True{}, b, True{}, a)
     case I.WithPawn{w, a, v, b}: pair(w, a, v, b)
 

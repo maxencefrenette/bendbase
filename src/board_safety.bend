@@ -14,14 +14,18 @@ def fold(~X: Data, ~step: X -> U32 -> Bool -> C.KindOfMan -> Bool -> Bool,
     case Nil{}: acc
     case S.Man{s, w, k} <> rest: step(ctx, s, w, k, fold(~X, ~step, ctx, rest, acc))
 
-def scan(~X: Data, ~step: X -> U32 -> Bool -> C.KindOfMan -> Bool -> Bool,
-         +ctx: X, t: B.Board, n: Nat, +s: U32, acc: Bool) -> Bool:
+def walk(~X: Data, ~Y: Data, ~step: X -> U32 -> Bool -> C.KindOfMan -> Y -> Y,
+         +ctx: X, t: B.Board, n: Nat, +s: U32, acc: Y) -> Y:
   match t n:
     case B.End{_} _: acc
     case B.Occupied{_, _, _, _} 0n: acc
     case B.Occupied{_, w, k, +r} 1n++j:
       +d = B.gap(r)
-      scan(~X, ~step, ctx, r, Nat.sub(j, d), S.offset(Nat.min(j, d), U32.inc(s)), step(ctx, s, w, k, acc))
+      walk(~X, ~Y, ~step, ctx, r, Nat.sub(j, d), S.offset(Nat.min(j, d), U32.inc(s)), step(ctx, s, w, k, acc))
+
+def scan(~X: Data, ~step: X -> U32 -> Bool -> C.KindOfMan -> Bool -> Bool,
+         +ctx: X, t: B.Board, n: Nat, +s: U32, acc: Bool) -> Bool:
+  walk(~X, ~Bool, ~step, ctx, t, n, s, acc)
 
 def scanned(~X: Data, ~step: X -> U32 -> Bool -> C.KindOfMan -> Bool -> Bool,
             +ctx: X, +t: B.Board, +n: Nat, +s: U32, +xs: S.Men, +acc: Bool) ->
@@ -33,9 +37,12 @@ def scanned(~X: Data, ~step: X -> U32 -> Bool -> C.KindOfMan -> Bool -> Bool,
       +d = B.gap(r)
       scanned(~X, ~step, ctx, r, Nat.sub(j, d), S.offset(Nat.min(j, d), U32.inc(s)), S.Man{s, w, k} <> xs, acc)
 
-def visit(~X: Data, ~step: X -> U32 -> Bool -> C.KindOfMan -> Bool -> Bool, ctx: X, +t: B.Board, acc: Bool) -> Bool:
+def run(~X: Data, ~Y: Data, ~step: X -> U32 -> Bool -> C.KindOfMan -> Y -> Y, ctx: X, +t: B.Board, acc: Y) -> Y:
   +d = B.gap(t)
-  scan(~X, ~step, ctx, t, Nat.sub(64n, d), S.offset(Nat.min(64n, d), 0), acc)
+  walk(~X, ~Y, ~step, ctx, t, Nat.sub(64n, d), S.offset(Nat.min(64n, d), 0), acc)
+
+def visit(~X: Data, ~step: X -> U32 -> Bool -> C.KindOfMan -> Bool -> Bool, ctx: X, +t: B.Board, acc: Bool) -> Bool:
+  run(~X, ~Bool, ~step, ctx, t, acc)
 
 def visited(~X: Data, ~step: X -> U32 -> Bool -> C.KindOfMan -> Bool -> Bool, +ctx: X, +t: B.Board, +acc: Bool) ->
     {visit(~X, ~step, ctx, t, acc) == fold(~X, ~step, ctx, B.men(t), acc) : Bool}:

@@ -1,4 +1,11 @@
 import Base
+import ./wave_page.bend as Page
+import ./fixed_board.bend as F
+import ./fixed_moves.bend as Slots
+import ./fixed_target.bend as Fixed
+import ./wave_single_index.bend as Single
+import ./table_address.bend as Key
+import ./wdl_trie.bend as T
 import ./previous_mover.bend as PreviousMover
 import ./move_targets.bend as Targets
 import ./three_man_sparse.bend as Sparse
@@ -13,11 +20,6 @@ import ./three_man_edges.bend as D
 import ./three_man_graph.bend as G
 import ./three_man_move.bend as M
 import ./three_man_moves_fast.bend as Fast
-import ./clock_profile.bend as P
-import ./profile_table.bend as Q
-import ./retrograde.bend as R
-import ./retrograde_masks.bend as Masks
-import ./king_safety.bend as K
 
 type Entry is Data:
   Row{key: U32, result: L.WDL}
@@ -26,12 +28,44 @@ type Table is Data:
   EmptyTable{}
   Leaf{entry: Entry}
   Branch{left: Table, right: Table}
+  Compact{width: Nat, prefix: U32, view: Single.View}
+
+def found_entry(on: Bool, k: U32, v: L.WDL) -> Maybe<&2, Entry>:
+  match on:
+    case False{}: None{}
+    case True{}: Some{Row{k,v}}
+
+def packed_entry(on: Bool, +k: U32, view: Single.View) -> Maybe<&2, Entry>:
+  found_entry(on,k,Single.value(view,k))
+
+# Both the validity bit and the result come from the same two-bit code.
+def unpack(view: Single.View, active: Bool, +k: U32) -> Maybe<&2, Entry>:
+  match view:
+    case Single.Scores{t}:
+      +code = Page.raw(Page.Mobile{},t,Single.slot(k))
+      found_entry(active && U32.is_ne(code,3),k,Page.score(code))
+    case Single.Layer{+n,+m}:
+      +v = {Single.Layer{n,m} : Single.View}
+      packed_entry(active && Single.present(v,k),k,v)
+
+def packed(view: Single.View, castle: Bool, +k: U32) -> Maybe<&2, Entry>:
+  unpack(view,Single.available(castle,k),k)
+
+def unpacked(+v: Single.View, +active: Bool, +k: U32) ->
+    {unpack(v,active,k) == packed_entry(active && Single.present(v,k),k,v) : Maybe<&2,Entry>}:
+  match v:
+    case Single.Scores{_}: {==}
+    case Single.Layer{_,_}: {==}
+
+def compact_read(width: Nat, prefix: U32, view: Single.View, +k: U32) -> Maybe<&2, Entry>:
+  packed(view,Single.turn(k),Single.address(width,prefix,k))
 
 # Bits are consumed from least to most significant, in the same order
 # used to generate the two halves. An empty table represents depth zero.
 def find_bit(table: Table, +k: U32, high: Bool) -> Maybe<&2, Entry>:
   match table high:
     case EmptyTable{} _: None{}
+    case Compact{n,p,v} _: compact_read(n,p,v,k)
     case Leaf{entry} _: Some{entry}
     case Branch{left, _} False{}:
       +next = U32.shr(k)
@@ -119,7 +153,7 @@ def distinct(+k: U32) -> Bool:
 def possible(k: U32, on: Bool) -> Bool:
   match on:
     case False{}: False{}
-    case True{}: PreviousMover.sparse(Sparse.position(k))
+    case True{}: Fixed.previous(Sparse.target(k))
 
 def used(+k: U32) -> Bool: possible(k, distinct(k))
 
@@ -129,6 +163,7 @@ def kept(+k: U32, +on: Bool, ok: {L.admissible(I.position(k, 0n)) == True{} : Bo
     case False{}: {==}
     case True{}:
       +p = Sparse.position(k)
+      %Equal.sym(Bool, Fixed.previous(Sparse.target(k)), PreviousMover.sparse(p), Fixed.previous_exact(Sparse.target(k))) : {_ == True{} : Bool}
       %Equal.sym(Bool, PreviousMover.sparse(p), PreviousMover.safe(S.expand(p)), PreviousMover.sparse_exact(p)) :
         {_ == True{} : Bool}
       %Equal.sym(C.Position, S.expand(p), I.position(k, 0n), Sparse.decoded(k)) :
@@ -149,16 +184,43 @@ def compact_exact(+k: U32, +p: S.Position, +xs: S.Rows) -> {compact(k, p, Sparse
   %Sparse.exact(xs) : {Position{k, Sparse.active(p) && Bool.not(empty), S.mate(empty, p), Sparse.edges(xs)} == Position{k, Sparse.active(p) && Bool.not(empty), S.mate(empty, p), _} : Node}
   {==}
 
+def terminal(empty: Bool, q: F.Target) -> Bool:
+  match empty:
+    case False{}: False{}
+    case True{}: S.checked(S.sparse(q))
+
+def terminal_exact(+empty: Bool, +q: F.Target) -> {terminal(empty,q) == S.mate(empty,S.sparse(q)) : Bool}:
+  match empty:
+    case False{}: {==}
+    case True{}: {==}
+
+def inline(k: U32, +q: F.Target, +xs: Sparse.Edges) -> Node:
+  +empty = Sparse.empty(xs)
+  Position{k, Sparse.available(q) && Bool.not(empty), terminal(empty,q), xs}
+
+def inline_exact(+k: U32, +q: F.Target, +xs: Sparse.Edges) ->
+    {inline(k,q,xs) == compact(k,S.sparse(q),xs) : Node}:
+  +empty = Sparse.empty(xs)
+  %Sparse.available_exact(q) : {inline(k,q,xs) == Position{k,_ && Bool.not(empty),S.mate(empty,S.sparse(q)),xs} : Node}
+  %terminal_exact(empty,q) : {inline(k,q,xs) == Position{k,Sparse.available(q) && Bool.not(empty),_,xs} : Node}
+  {==}
+
 def position(book: Targets.Table, +k: U32) -> Node:
-  +p = Sparse.position(k)
-  compact(k, p, S.load(~Unit, ~Sparse.Edges, ~Sparse.emit, Unit{}, book, p, []))
+  +q = Sparse.target(k)
+  inline(k, q, Slots.load(~Unit, ~Sparse.Edges, ~Sparse.emit, ~S.normal(~Unit,~Sparse.Edges,~Sparse.emit), Unit{}, book, q, []))
 
 def described(+d: Nat, +k: U32) -> {position(Targets.table(d), k) == describe(k, I.position(k, 0n), Fast.all_moves(I.position(k, 0n))) : Node}:
   +p = Sparse.position(k)
-  %Sparse.decoded(k) : {position(Targets.table(d), k) == describe(k, _, Fast.all_moves(_)) : Node}
-  %S.rows_exact(p) : {position(Targets.table(d), k) == describe(k, S.expand(p), _) : Node}
-  %Equal.sym(Sparse.Edges, S.load(~Unit, ~Sparse.Edges, ~Sparse.emit, Unit{}, Targets.table(d), p, []), Sparse.edges(S.rows(p)),
-    S.loaded(~Unit, ~Sparse.Edges, ~Sparse.emit, Unit{}, Targets.table(d), p, [], Targets.valid(d))) :
+  +xs = Slots.load(~Unit, ~Sparse.Edges, ~Sparse.emit, ~S.normal(~Unit,~Sparse.Edges,~Sparse.emit), Unit{}, Targets.table(d), Sparse.target(k), [])
+  %Equal.sym(Node,position(Targets.table(d),k),compact(k,p,xs),inline_exact(k,Sparse.target(k),xs)) :
+    {_ == describe(k, I.position(k, 0n), Fast.all_moves(I.position(k, 0n))) : Node}
+  %Sparse.decoded(k) : {compact(k,p,xs) == describe(k, _, Fast.all_moves(_)) : Node}
+  %S.rows_exact(p) : {compact(k,p,xs) == describe(k, S.expand(p), _) : Node}
+  %Equal.sym(Sparse.Edges, Slots.load(~Unit, ~Sparse.Edges, ~Sparse.emit, ~S.normal(~Unit,~Sparse.Edges,~Sparse.emit), Unit{}, Targets.table(d), Sparse.target(k), []), S.load(~Unit, ~Sparse.Edges, ~Sparse.emit, ~S.normal(~Unit,~Sparse.Edges,~Sparse.emit), Unit{}, Targets.table(d), p, []),
+    Slots.loaded(~Unit, ~Sparse.Edges, ~Sparse.emit, ~S.normal(~Unit,~Sparse.Edges,~Sparse.emit), Unit{}, Targets.table(d), Sparse.target(k), [])) :
+    {compact(k, p, _) == describe(k, S.expand(p), S.dense(S.rows(p))) : Node}
+  %Equal.sym(Sparse.Edges, S.load(~Unit, ~Sparse.Edges, ~Sparse.emit, ~S.normal(~Unit,~Sparse.Edges,~Sparse.emit), Unit{}, Targets.table(d), p, []), Sparse.edges(S.rows(p)),
+    S.loaded(~Unit, ~Sparse.Edges, ~Sparse.emit, ~S.normal(~Unit,~Sparse.Edges,~Sparse.emit), ~S.by_row(~Unit,~Sparse.Edges,~Sparse.emit), Unit{}, Targets.table(d), p, [], Targets.valid(d))) :
     {compact(k, p, _) == describe(k, S.expand(p), S.dense(S.rows(p))) : Node}
   compact_exact(k, p, S.rows(p))
 
@@ -181,7 +243,8 @@ def graph_from(+book: Targets.Table, depth: Nat, +bit: U32, +prefix: U32, done: 
     case 1n++n False{}:
       +next = U32.shl(bit)
       +right = U32.or(prefix, bit)
-      a b = graph_from(book, n, next, prefix, ordinary_leaf(n, next, prefix)) graph_from(book, n, next, right, ordinary_leaf(n, next, right))
+      a = graph_from(book, n, next, prefix, ordinary_leaf(n, next, prefix))
+      b = graph_from(book, n, next, right, ordinary_leaf(n, next, right))
       Partition{a, b}
 
 def graph(+depth: Nat, +bit: U32, +prefix: U32) -> Graph:
@@ -202,7 +265,8 @@ def sweep(+f: Nat, +h: Nat, +prev: Table, g: Graph) -> Table:
     case Unused{}: EmptyTable{}
     case Vertex{n}: Leaf{evaluate(f, h, prev, n)}
     case Partition{l, r}:
-      a b = sweep(f, h, prev, l) sweep(f, h, prev, r)
+      a = sweep(f, h, prev, l)
+      b = sweep(f, h, prev, r)
       Branch{a, b}
 
 def layers(+plies: Nat, +h: Nat, +g: Graph) -> Table:
@@ -214,19 +278,65 @@ def RowCorrect(+f: Nat, +h: Nat, entry: Entry) -> Data:
   match entry:
     case Row{k, v}: {v == V.at_depth(f, I.position(k, h)) : L.WDL}
 
-def Valid(+f: Nat, +h: Nat, table: Table) -> Data:
-  match table:
-    case EmptyTable{}: Unit
-    case Leaf{e}: RowCorrect(f, h, e)
-    case Branch{l, r}: Sigma<&2, &2, Valid(f, h, l), _ => Valid(f, h, r)>
-
 def Found(+f: Nat, +h: Nat, result: Maybe<&2, Entry>) -> Data:
   match result:
     case None{}: Unit
     case Some{e}: RowCorrect(f, h, e)
 
+def Claims(+f: Nat, +h: Nat, +k: U32, +v: Single.View) -> Data:
+  Sigma<&2,&2,Found(f,h,packed(v,False{},Single.key(False{},k))),_ => Found(f,h,packed(v,True{},Single.key(True{},k)))>
+
+def Grid(+f: Nat, +h: Nat, n: Nat, +bit: Key.Key, +i: Key.Key, +base: U32, +v: Single.View) -> Data:
+  match n:
+    case 0n: Claims(f,h,U32.or(base,Key.low(i)),v)
+    case 1n++d:
+      +next = Key.double(bit)
+      Sigma<&2,&2,Grid(f,h,d,next,i,base,v),_ => Grid(f,h,d,next,Key.combine(i,bit),base,v)>
+
+def following(+f: Nat, +h: Nat, +n: Nat, +bit: Key.Key, +i: Key.Key, +base: U32, +v: Single.View, +high: Bool,
+    ok: Grid(f,h,1n+n,bit,i,base,v)) -> Grid(f,h,n,Key.double(bit),T.next_prefix(high,bit,i),base,v):
+  match high:
+    case False{}:
+      (l,_) = ok
+      l
+    case True{}:
+      (_,r) = ok
+      r
+
+def claim(+f: Nat, +h: Nat, +n: Nat, +bit: Key.Key, +i: Key.Key, +base: U32, +v: Single.View, +k: Key.Key,
+    ok: Grid(f,h,n,bit,i,base,v)) -> Claims(f,h,U32.or(base,Key.low(T.address(n,bit,i,k))),v):
+  match n:
+    case 0n: ok
+    case 1n++d:
+      +high = Key.odd(k)
+      claim(f,h,d,Key.double(bit),T.next_prefix(high,bit,i),base,v,Key.half(k),following(f,h,d,bit,i,base,v,high,ok))
+
+def given(+f: Nat, +h: Nat, +k: U32, +v: Single.View, +castle: Bool, ok: Claims(f,h,k,v)) ->
+    Found(f,h,packed(v,castle,Single.key(castle,k))):
+  match castle:
+    case False{}:
+      (l,_) = ok
+      l
+    case True{}:
+      (_,r) = ok
+      r
+
+def located(+f: Nat, +h: Nat, +n: Nat, +p: U32, +v: Single.View, +k: U32, ok: Grid(f,h,n,Key.one(),Key.zero(),p,v)) ->
+    Found(f,h,compact_read(n,p,v,k)):
+  %Equal.sym(U32,Single.clip(n,k),Key.low(T.address(n,Key.one(),Key.zero(),Key.small(k))),Single.clipped(n,k)) : Found(f,h,packed(v,Single.turn(k),Single.key(Single.turn(k),U32.or(p,_))))
+  given(f,h,U32.or(p,Key.low(T.address(n,Key.one(),Key.zero(),Key.small(k)))),v,Single.turn(k),
+    claim(f,h,n,Key.one(),Key.zero(),p,v,Key.small(k),ok))
+
+def Valid(+f: Nat, +h: Nat, table: Table) -> Data:
+  match table:
+    case Compact{n,p,v}: Grid(f,h,n,Key.one(),Key.zero(),p,v)
+    case EmptyTable{}: Unit
+    case Leaf{e}: RowCorrect(f, h, e)
+    case Branch{l, r}: Sigma<&2, &2, Valid(f, h, l), _ => Valid(f, h, r)>
+
 def found_bit(+f: Nat, +h: Nat, +t: Table, +k: U32, +high: Bool, valid: Valid(f, h, t)) -> Found(f, h, find_bit(t, k, high)):
   match t high:
+    case Compact{+n,+p,+v} _: located(f,h,n,p,v,k,valid)
     case EmptyTable{} _: Unit{}
     case Leaf{e} _: valid
     case Branch{+l, r} False{}:
@@ -395,220 +505,15 @@ def iterated(+depth: Nat, +bit: U32, +prefix: U32, +plies: Nat, +h: Nat) ->
     case 0n: Unit{}
     case 1n++f: sweep_from(Nat.min(depth, 6n), depth, bit, prefix, ordinary_leaf(depth, bit, prefix), f, h, layers(f, 1n+h, graph(depth, bit, prefix)), iterated(depth, bit, prefix, f, 1n+h))
 
-# The work queue proposes a clock profile for every stored position. Freeze its
-# dense labels into the same trie order as probes, then check the move equations.
-def reverse(g: Graph, w: Masks.Work) -> Masks.Work:
-  match g:
-    case Unused{}: w
-    case Vertex{Position{k, on, mate, xs}}: R.vertex(k, on, mate, xs, w)
-    case Partition{l, r}: reverse(r, reverse(l, w))
-
-def leaf_profile(k: U32, fetched: Array<U32> & P.Profile) -> Array<U32> & Q.Table:
-  (a, v) = fetched
-  (a, Q.Leaf{Q.Row{k, v}})
-
-def branch_profile(l: Q.Table, pair: Array<U32> & Q.Table) -> Array<U32> & Q.Table:
-  (a, r) = pair
-  (a, Q.Branch{l, r})
-
-def with_left(pair: Array<U32> & Q.Table, rest: Array<U32> -> Q.Table -> Array<U32> & Q.Table) -> Array<U32> & Q.Table:
-  (a, l) = pair
-  rest(a, l)
-
-def profiles(g: Graph, a: Array<U32>) -> Array<U32> & Q.Table:
-  match g:
-    case Unused{}: (a, Q.EmptyTable{})
-    case Vertex{Position{+k, _, _, _}}: leaf_profile(k, R.get(a, k))
-    case Partition{l, r}: with_left(profiles(l, a), b => t => branch_profile(t, profiles(r, b)))
-
-def keep_profiles(pair: Array<U32> & Q.Table) -> Q.Table:
-  (_, t) = pair
-  t
-
-def proposal(+g: Graph, width: Nat) -> Q.Table:
-  w = reverse(g, Masks.start(Nat.min(1n+width, 21n)))
-  # Include the boundary wave before checking all local clock equations.
-  keep_profiles(profiles(g, Masks.solve(~Masks.grouped, 101n, 3, False{}, w)))
-
-def certified(+all: Q.Table, g: Graph, t: Q.Table) -> Bool:
-  match g t:
-    case Unused{} Q.EmptyTable{}: True{}
-    case Vertex{Position{+k, +on, +mate, +xs}} Q.Leaf{Q.Row{stored, v}}:
-      (U32.is_eq(k, stored) && Q.closed(all, xs)) && Q.equal(v, Q.result(all, on, mate, xs))
-    case Partition{l, r} Q.Branch{a, b}:
-      x y = certified(all, l, a) certified(all, r, b)
-      x && y
-    case _ _: False{}
-
-def project(+r: Nat, t: Q.Table) -> Table:
-  match t:
-    case Q.EmptyTable{}: EmptyTable{}
-    case Q.Leaf{Q.Row{k, v}}: Leaf{Row{k, P.value(r, v)}}
-    case Q.Branch{a, b}:
-      l h = project(r, a) project(r, b)
-      Branch{l, h}
-
-def projected_row(r: Nat, e: Maybe<&2, Q.Entry>) -> Maybe<&2, Entry>:
-  match e:
-    case None{}: None{}
-    case Some{Q.Row{k, p}}: Some{Row{k, P.value(r, p)}}
-
-def find_project(+r: Nat, +t: Q.Table, +k: U32, +high: Bool) ->
-    {find_bit(project(r, t), k, high) == projected_row(r, Q.find_bit(t, k, high)) : Maybe<&2, Entry>}:
-  match t high:
-    case Q.EmptyTable{} _: {==}
-    case Q.Leaf{Q.Row{_, _}} _: {==}
-    case Q.Branch{+l, _} False{}:
-      +next = U32.shr(k)
-      find_project(r, l, next, I.bit(next, 1))
-    case Q.Branch{_, +b} True{}:
-      +next = U32.shr(k)
-      find_project(r, b, next, I.bit(next, 1))
-
-def profile_hit(+f: Nat, +h: Nat, +k: U32, +e: Maybe<&2, Q.Entry>, yes: {Q.present(k, e) == True{} : Bool}) ->
-    {L.flip(key_read(f, h, k, projected_row(f, e))) == P.value(1n+f, Q.child(e)) : L.WDL}:
-  match e:
-    case None{}: Empty.absurd({L.flip(missing(f, h, k)) == L.Draw{} : L.WDL}, Move.absurd_bool(yes))
-    case Some{Q.Row{+s, +p}}:
-      %Equal.sym(Bool, U32.is_eq(k, s), True{}, yes) :
-        {L.flip(key_hit(f, h, k, P.value(f, p), _)) == P.value(1n+f, P.quiet(p)) : L.WDL}
-      Equal.sym(L.WDL, P.value(1n+f, P.quiet(p)), L.flip(P.value(f, p)), P.waited(f, p))
-
-def profile_edge(+f: Nat, +h: Nat, +t: Q.Table, +e: D.Edge, yes: {Q.known(t, e) == True{} : Bool}) ->
-    {L.flip(edge_value(f, h, project(f, t), e)) == P.value(1n+f, Q.edge(t, e)) : L.WDL}:
-  match e:
-    case D.Fixed{+v}: Equal.sym(L.WDL, P.value(1n+f, P.reset(v)), L.flip(v), P.reset_value(f, v))
-    case D.Indexed{+k}:
-      %Equal.sym(Maybe<&2, Entry>, find(project(f, t), k), projected_row(f, Q.find(t, k)), find_project(f, t, k, I.bit(k, 1))) :
-        {L.flip(key_read(f, 1n+h, k, _)) == P.value(1n+f, Q.child(Q.find(t, k))) : L.WDL}
-      profile_hit(f, 1n+h, k, Q.find(t, k), yes)
-    case D.Other{_, _}: Empty.absurd({L.flip(edge_value(f, h, project(f, t), e)) == P.value(1n+f, Q.edge(t, e)) : L.WDL}, Move.absurd_bool(yes))
-
-def profile_best(+f: Nat, +h: Nat, +t: Q.Table, +xs: List<&2, D.Edge>, +acc: P.Profile, +yes: {Q.closed(t, xs) == True{} : Bool}) ->
-    {best_edges(f, h, project(f, t), xs, P.value(1n+f, acc)) == P.value(1n+f, Q.best(t, xs, acc)) : L.WDL}:
-  match xs:
-    case Nil{}: {==}
-    case +e <> +rest:
-      +r = {1n+f : Nat}
-      +v = L.flip(edge_value(f, h, project(f, t), e))
-      +p = Q.edge(t, e)
-      +next = P.better(acc, p)
-      first = profile_edge(f, h, t, e, K.and_left(Q.known(t, e), Q.closed(t, rest), yes))
-      step = Equal.trans(L.WDL, L.better(P.value(r, acc), v), L.better(P.value(r, acc), P.value(r, p)), P.value(r, next),
-        Equal.cong(L.WDL, L.WDL, x => L.better(P.value(r, acc), x), v, P.value(r, p), first), P.best(r, acc, p))
-      %Equal.sym(L.WDL, L.better(P.value(r, acc), v), P.value(r, next), step) :
-        {best_edges(f, h, project(f, t), rest, _) == P.value(r, Q.best(t, rest, next)) : L.WDL}
-      profile_best(f, h, t, rest, next, K.and_right(Q.known(t, e), Q.closed(t, rest), yes))
-
-def profile_score(+f: Nat, +h: Nat, +t: Q.Table, +on: Bool, +mate: Bool, +xs: List<&2, D.Edge>,
-                  below: {Nat.is_lt(h, 100n) == True{} : Bool}, yes: {Q.closed(t, xs) == True{} : Bool}) ->
-    {select_score(on, Nat.is_lt(h, 100n), mate, u => best_edges(f, h, project(f, t), xs, L.Loss{})) == P.value(1n+f, Q.result(t, on, mate, xs)) : L.WDL}:
-  match on mate:
-    case True{} _: profile_best(f, h, t, xs, P.LossIn{0n}, yes)
-    case False{} True{}:
-      %Equal.sym(Bool, Nat.is_lt(h, 100n), True{}, below) : {V.terminal_value(_, True{}) == L.Loss{} : L.WDL}
-      {==}
-    case False{} False{}:
-      %Equal.sym(Bool, Nat.is_lt(h, 100n), True{}, below) : {V.terminal_value(_, False{}) == L.Draw{} : L.WDL}
-      {==}
-
-def profile_vertex(+f: Nat, +h: Nat, +all: Q.Table, +k: U32, +on: Bool, +mate: Bool, +xs: List<&2, D.Edge>, +stored: U32, +p: P.Profile,
-    below: {Nat.is_lt(h, 100n) == True{} : Bool},
-    +yes: {(U32.is_eq(k, stored) && Q.closed(all, xs)) && Q.equal(p, Q.result(all, on, mate, xs)) == True{} : Bool}) ->
-    {Leaf{evaluate(f, h, project(f, all), Position{k, on, mate, xs})} == Leaf{Row{stored, P.value(1n+f, p)}} : Table}:
-  +score = Q.result(all, on, mate, xs)
-  +a = U32.is_eq(k, stored)
-  +b = Q.closed(all, xs)
-  +c = Q.equal(p, score)
-  +ab = K.and_left(a && b, c, yes)
-  %Move.eq_u32(k, stored, K.and_left(a, b, ab)) :
-    {Leaf{evaluate(f, h, project(f, all), Position{k, on, mate, xs})} == Leaf{Row{_, P.value(1n+f, p)}} : Table}
-  %Equal.sym(P.Profile, p, score, Q.equal_sound(p, score, K.and_right(a && b, c, yes))) :
-    {Leaf{evaluate(f, h, project(f, all), Position{k, on, mate, xs})} == Leaf{Row{k, P.value(1n+f, _)}} : Table}
-  Equal.cong(L.WDL, Table, v => Leaf{Row{k, v}},
-    select_score(on, Nat.is_lt(h, 100n), mate, u => best_edges(f, h, project(f, all), xs, L.Loss{})), P.value(1n+f, score),
-    profile_score(f, h, all, on, mate, xs, below, K.and_right(a, b, ab)))
-
-def profile_sweep(+f: Nat, +h: Nat, +all: Q.Table, +g: Graph, +t: Q.Table, +below: {Nat.is_lt(h, 100n) == True{} : Bool},
-                  +yes: {certified(all, g, t) == True{} : Bool}) -> {sweep(f, h, project(f, all), g) == project(1n+f, t) : Table}:
-  match g t:
-    case Unused{} Q.EmptyTable{}: {==}
-    case Vertex{Position{+k, +on, +mate, +xs}} Q.Leaf{Q.Row{+stored, +p}}: profile_vertex(f, h, all, k, on, mate, xs, stored, p, below, yes)
-    case Partition{+l, +r} Q.Branch{+a, +b}:
-      +left = certified(all, l, a)
-      +right = certified(all, r, b)
-      %profile_sweep(f, h, all, l, a, below, K.and_left(left, right, yes)) :
-        {Branch{sweep(f, h, project(f, all), l), sweep(f, h, project(f, all), r)} == Branch{_, project(1n+f, b)} : Table}
-      Equal.cong(Table, Table, x => Branch{sweep(f, h, project(f, all), l), x}, sweep(f, h, project(f, all), r), project(1n+f, b),
-        profile_sweep(f, h, all, r, b, below, K.and_right(left, right, yes)))
-    case Unused{} Q.Leaf{_}: Empty.absurd({sweep(f, h, project(f, all), g) == project(1n+f, t) : Table}, Move.absurd_bool(yes))
-    case Unused{} Q.Branch{_, _}: Empty.absurd({sweep(f, h, project(f, all), g) == project(1n+f, t) : Table}, Move.absurd_bool(yes))
-    case Vertex{_} Q.EmptyTable{}: Empty.absurd({sweep(f, h, project(f, all), g) == project(1n+f, t) : Table}, Move.absurd_bool(yes))
-    case Vertex{_} Q.Branch{_, _}: Empty.absurd({sweep(f, h, project(f, all), g) == project(1n+f, t) : Table}, Move.absurd_bool(yes))
-    case Partition{_, _} Q.EmptyTable{}: Empty.absurd({sweep(f, h, project(f, all), g) == project(1n+f, t) : Table}, Move.absurd_bool(yes))
-    case Partition{_, _} Q.Leaf{_}: Empty.absurd({sweep(f, h, project(f, all), g) == project(1n+f, t) : Table}, Move.absurd_bool(yes))
-
-# A profile certificate proves all clock layers at once. An open graph, such
-# as a caller's truncated width, still uses the exact depth-limited solver.
 def horizon_fits(n: Nat, +h: Nat) -> Bool:
   match n:
     case 0n: Bool.not(Nat.is_lt(h, 100n))
     case 1n+i: Nat.is_lt(h, 100n) && horizon_fits(i, 1n+h)
 
-def cutoff_table(+h: Nat, +t: Q.Table, +past: {Nat.is_lt(h, 100n) == False{} : Bool}) -> Valid(0n, h, project(0n, t)):
-  match t:
-    case Q.EmptyTable{}: Unit{}
-    case Q.Leaf{Q.Row{+k, +p}}:
-      Equal.trans(L.WDL, P.value(0n, p), L.Draw{}, V.terminal(I.position(k, h)), P.zero(p), horizon_correct(h, k, False{}, past))
-    case Q.Branch{+a, +b}: (cutoff_table(h, a, past), cutoff_table(h, b, past))
-
-def profiles_valid(+n: Nat, +h: Nat, +width: Nat, +prefix: U32, +t: Q.Table,
-                   +fits: {horizon_fits(n, h) == True{} : Bool}, +yes: {certified(t, graph(width, 1, prefix), t) == True{} : Bool}) ->
-    Valid(n, h, project(n, t)):
-  match n:
-    case 0n: cutoff_table(h, t, K.not_true(Nat.is_lt(h, 100n), fits))
-    case 1n++f:
-      +below = Nat.is_lt(h, 100n)
-      +later = horizon_fits(f, 1n+h)
-      +g = graph(width, 1, prefix)
-      %profile_sweep(f, h, t, g, t, K.and_left(below, later, fits), yes) : Valid(1n+f, h, _)
-      sweep_from(Nat.min(width, 6n), width, 1, prefix, ordinary_leaf(width, 1, prefix), f, h, project(f, t), profiles_valid(f, 1n+h, width, prefix, t, K.and_right(below, later, fits), yes))
-
-def checked(ok: Bool, n: Nat, h: Nat, g: Graph, t: Q.Table) -> Table:
-  match ok:
-    case False{}: layers(n, h, g)
-    case True{}: project(n, t)
-
-def build(complete: Bool, +width: Nat, +n: Nat, +h: Nat, +g: Graph) -> Table:
-  match complete:
-    case False{}: layers(n, h, g)
-    case True{}:
-      +t = proposal(g, width)
-      checked(certified(t, g, t), n, h, g, t)
-
+# If a submitted table fails the linear validation pass, evaluate
+# the game directly by induction over the remaining half-moves.
 def generate(+width: Nat, +plies: Nat, +h: Nat, +prefix: U32) -> Table:
-  match plies:
-    case 0n: EmptyTable{}
-    case 1n+_: build(Nat.is_ge(width, 20n) && horizon_fits(plies, h), width, plies, h, graph(width, 1, prefix))
-
-def checked_valid(+ok: Bool, +width: Nat, +n: Nat, +h: Nat, +prefix: U32, +t: Q.Table,
-                  fits: {horizon_fits(n, h) == True{} : Bool}, eq: {certified(t, graph(width, 1, prefix), t) == ok : Bool}) ->
-    Valid(n, h, checked(ok, n, h, graph(width, 1, prefix), t)):
-  match ok:
-    case False{}: iterated(width, 1, prefix, n, h)
-    case True{}: profiles_valid(n, h, width, prefix, t, fits, eq)
-
-def built(+complete: Bool, +width: Nat, +n: Nat, +h: Nat, +prefix: U32,
-          eq: {Nat.is_ge(width, 20n) && horizon_fits(n, h) == complete : Bool}) ->
-    Valid(n, h, build(complete, width, n, h, graph(width, 1, prefix))):
-  match complete:
-    case False{}: iterated(width, 1, prefix, n, h)
-    case True{}:
-      +g = graph(width, 1, prefix)
-      +t = proposal(g, width)
-      checked_valid(certified(t, g, t), width, n, h, prefix, t, K.and_right(Nat.is_ge(width, 20n), horizon_fits(n, h), eq), {==})
+  layers(plies, h, graph(width, 1, prefix))
 
 def generated(+width: Nat, +plies: Nat, +h: Nat, +prefix: U32) -> Valid(plies, h, generate(width, plies, h, prefix)):
-  match plies:
-    case 0n: Unit{}
-    case 1n+_: built(Nat.is_ge(width, 20n) && horizon_fits(plies, h), width, plies, h, prefix, {==})
+  iterated(width, 1, prefix, plies, h)

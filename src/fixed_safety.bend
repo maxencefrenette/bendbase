@@ -11,68 +11,75 @@ import ./sparse_safety.bend as Safe
 
 # Unroll the sparse safety scan on four slots. Each slot consumes its
 # leading gap and then, if still on the board, one occupied square.
-def step(~X: Data, ~act: X -> U32 -> Bool -> C.KindOfMan -> Bool -> Bool,
-         ~T: Data, ~next: @+ctx:X -> T -> Nat -> U32 -> Bool -> Bool,
-         +ctx: X, t: F.Slot<T>, n: Nat, +s: U32, acc: Bool) -> Bool:
+def step(~X: Data, ~Y: Data, ~act: X -> U32 -> Bool -> C.KindOfMan -> Y -> Y,
+         ~T: Data, ~next: @+ctx:X -> T -> Nat -> U32 -> Y -> Y,
+         +ctx: X, t: F.Slot<T>, n: Nat, +s: U32, acc: Y) -> Y:
   match t n:
     case F.Empty{_} _: acc
     case F.Held{_, _, _, _} 0n: acc
     case F.Held{_, w, k, r} 1n+j: next(ctx, r, j, s, act(ctx, s, w, k, acc))
 
-def scan(~X: Data, ~act: X -> U32 -> Bool -> C.KindOfMan -> Bool -> Bool,
-         ~T: Data, ~next: @+ctx:X -> T -> Nat -> U32 -> Bool -> Bool,
-         +ctx: X, +t: F.Slot<T>, +n: Nat, s: U32, acc: Bool) -> Bool:
+def scan(~X: Data, ~Y: Data, ~act: X -> U32 -> Bool -> C.KindOfMan -> Y -> Y,
+         ~T: Data, ~next: @+ctx:X -> T -> Nat -> U32 -> Y -> Y,
+         +ctx: X, +t: F.Slot<T>, +n: Nat, s: U32, acc: Y) -> Y:
   +d = F.gap(~T, t)
-  step(~X, ~act, ~T, ~next, ctx, t, Nat.sub(n, d), S.offset(Nat.min(n, d), U32.inc(s)), acc)
+  step(~X, ~Y, ~act, ~T, ~next, ctx, t, Nat.sub(n, d), S.offset(Nat.min(n, d), U32.inc(s)), acc)
 
-def scan0(~X: Data, +ctx: X, t: Nat, n: Nat, s: U32, acc: Bool) -> Bool: acc
+def scan0(~X: Data, ~Y: Data, +ctx: X, t: Nat, n: Nat, s: U32, acc: Y) -> Y: acc
 
-def scan1(~X: Data, ~act: X -> U32 -> Bool -> C.KindOfMan -> Bool -> Bool, +ctx: X, t: F.Slot<Nat>, n: Nat, s: U32, acc: Bool) -> Bool:
-  scan(~X, ~act, ~Nat, ~(+x => b => j => p => v => scan0(~X, x, b, j, p, v)), ctx, t, n, s, acc)
+def scan1(~X: Data, ~Y: Data, ~act: X -> U32 -> Bool -> C.KindOfMan -> Y -> Y, +ctx: X, t: F.Slot<Nat>, n: Nat, s: U32, acc: Y) -> Y:
+  scan(~X, ~Y, ~act, ~Nat, ~(+x => b => j => p => v => scan0(~X, ~Y, x, b, j, p, v)), ctx, t, n, s, acc)
 
-def scan2(~X: Data, ~act: X -> U32 -> Bool -> C.KindOfMan -> Bool -> Bool, +ctx: X, t: F.Slot<F.Slot<Nat>>, n: Nat, s: U32, acc: Bool) -> Bool:
-  scan(~X, ~act, ~F.Slot<Nat>, ~(+x => b => j => p => v => scan1(~X, ~act, x, b, j, p, v)), ctx, t, n, s, acc)
+def scan2(~X: Data, ~Y: Data, ~act: X -> U32 -> Bool -> C.KindOfMan -> Y -> Y, +ctx: X, t: F.Slot<F.Slot<Nat>>, n: Nat, s: U32, acc: Y) -> Y:
+  scan(~X, ~Y, ~act, ~F.Slot<Nat>, ~(+x => b => j => p => v => scan1(~X, ~Y, ~act, x, b, j, p, v)), ctx, t, n, s, acc)
 
-def scan3(~X: Data, ~act: X -> U32 -> Bool -> C.KindOfMan -> Bool -> Bool, +ctx: X, t: F.Three, n: Nat, s: U32, acc: Bool) -> Bool:
-  scan(~X, ~act, ~F.Slot<F.Slot<Nat>>, ~(+x => b => j => p => v => scan2(~X, ~act, x, b, j, p, v)), ctx, t, n, s, acc)
+def scan3(~X: Data, ~Y: Data, ~act: X -> U32 -> Bool -> C.KindOfMan -> Y -> Y, +ctx: X, t: F.Three, n: Nat, s: U32, acc: Y) -> Y:
+  scan(~X, ~Y, ~act, ~F.Slot<F.Slot<Nat>>, ~(+x => b => j => p => v => scan2(~X, ~Y, ~act, x, b, j, p, v)), ctx, t, n, s, acc)
 
-def visit(~X: Data, ~act: X -> U32 -> Bool -> C.KindOfMan -> Bool -> Bool, ctx: X, +t: F.Four, acc: Bool) -> Bool:
+def run(~X: Data, ~Y: Data, ~act: X -> U32 -> Bool -> C.KindOfMan -> Y -> Y, ctx: X, +t: F.Four, acc: Y) -> Y:
   +d = F.gap(~F.Three, t)
-  step(~X, ~act, ~F.Three, ~(+x => b => j => p => v => scan3(~X, ~act, x, b, j, p, v)), ctx, t, Nat.sub(64n, d), S.offset(Nat.min(64n, d), 0), acc)
+  step(~X, ~Y, ~act, ~F.Three, ~(+x => b => j => p => v => scan3(~X, ~Y, ~act, x, b, j, p, v)), ctx, t, Nat.sub(64n, d), S.offset(Nat.min(64n, d), 0), acc)
 
-def rest(~X: Data, ~act: X -> U32 -> Bool -> C.KindOfMan -> Bool -> Bool, ctx: X, +t: B.Board, +n: Nat, s: U32, acc: Bool) -> Bool:
+def rest(~X: Data, ~Y: Data, ~act: X -> U32 -> Bool -> C.KindOfMan -> Y -> Y, ctx: X, +t: B.Board, +n: Nat, s: U32, acc: Y) -> Y:
   +d = B.gap(t)
-  Safety.scan(~X, ~act, ctx, t, Nat.sub(n, d), S.offset(Nat.min(n, d), U32.inc(s)), acc)
+  Safety.walk(~X, ~Y, ~act, ctx, t, Nat.sub(n, d), S.offset(Nat.min(n, d), U32.inc(s)), acc)
 
-def stepped(~X: Data, ~act: X -> U32 -> Bool -> C.KindOfMan -> Bool -> Bool,
-            ~T: Data, ~tail: T -> B.Board, ~next: @+ctx:X -> T -> Nat -> U32 -> Bool -> Bool,
-            +ctx: X, +t: F.Slot<T>, +n: Nat, +s: U32, +acc: Bool,
-            ok: @+r:T -> @+j:Nat -> @+p:U32 -> @+v:Bool -> {next(ctx, r, j, p, v) == rest(~X, ~act, ctx, tail(r), j, p, v) : Bool}) ->
-    {step(~X, ~act, ~T, ~next, ctx, t, n, s, acc) == Safety.scan(~X, ~act, ctx, F.node(~T, ~tail, t), n, s, acc) : Bool}:
+def stepped(~X: Data, ~Y: Data, ~act: X -> U32 -> Bool -> C.KindOfMan -> Y -> Y,
+            ~T: Data, ~tail: T -> B.Board, ~next: @+ctx:X -> T -> Nat -> U32 -> Y -> Y,
+            +ctx: X, +t: F.Slot<T>, +n: Nat, +s: U32, +acc: Y,
+            ok: @+r:T -> @+j:Nat -> @+p:U32 -> @+v:Y -> {next(ctx, r, j, p, v) == rest(~X, ~Y, ~act, ctx, tail(r), j, p, v) : Y}) ->
+    {step(~X, ~Y, ~act, ~T, ~next, ctx, t, n, s, acc) == Safety.walk(~X, ~Y, ~act, ctx, F.node(~T, ~tail, t), n, s, acc) : Y}:
   match t n:
     case F.Empty{_} _: {==}
     case F.Held{_, _, _, _} 0n: {==}
     case F.Held{_, +w, +k, +r} 1n++j: ok(r, j, s, act(ctx, s, w, k, acc))
 
-def scanned(~X: Data, ~act: X -> U32 -> Bool -> C.KindOfMan -> Bool -> Bool,
-            ~T: Data, ~tail: T -> B.Board, ~next: @+ctx:X -> T -> Nat -> U32 -> Bool -> Bool,
-            +ctx: X, +t: F.Slot<T>, +n: Nat, +s: U32, +acc: Bool,
-            ok: @+r:T -> @+j:Nat -> @+p:U32 -> @+v:Bool -> {next(ctx, r, j, p, v) == rest(~X, ~act, ctx, tail(r), j, p, v) : Bool}) ->
-    {scan(~X, ~act, ~T, ~next, ctx, t, n, s, acc) == rest(~X, ~act, ctx, F.node(~T, ~tail, t), n, s, acc) : Bool}:
+def scanned(~X: Data, ~Y: Data, ~act: X -> U32 -> Bool -> C.KindOfMan -> Y -> Y,
+            ~T: Data, ~tail: T -> B.Board, ~next: @+ctx:X -> T -> Nat -> U32 -> Y -> Y,
+            +ctx: X, +t: F.Slot<T>, +n: Nat, +s: U32, +acc: Y,
+            ok: @+r:T -> @+j:Nat -> @+p:U32 -> @+v:Y -> {next(ctx, r, j, p, v) == rest(~X, ~Y, ~act, ctx, tail(r), j, p, v) : Y}) ->
+    {scan(~X, ~Y, ~act, ~T, ~next, ctx, t, n, s, acc) == rest(~X, ~Y, ~act, ctx, F.node(~T, ~tail, t), n, s, acc) : Y}:
   +d = F.gap(~T, t)
   %F.same_gap(~T, ~tail, t) :
-    {scan(~X, ~act, ~T, ~next, ctx, t, n, s, acc) == Safety.scan(~X, ~act, ctx, F.node(~T, ~tail, t), Nat.sub(n, _), S.offset(Nat.min(n, _), U32.inc(s)), acc) : Bool}
-  stepped(~X, ~act, ~T, ~tail, ~next, ctx, t, Nat.sub(n, d), S.offset(Nat.min(n, d), U32.inc(s)), acc, ok)
+    {scan(~X, ~Y, ~act, ~T, ~next, ctx, t, n, s, acc) == Safety.walk(~X, ~Y, ~act, ctx, F.node(~T, ~tail, t), Nat.sub(n, _), S.offset(Nat.min(n, _), U32.inc(s)), acc) : Y}
+  stepped(~X, ~Y, ~act, ~T, ~tail, ~next, ctx, t, Nat.sub(n, d), S.offset(Nat.min(n, d), U32.inc(s)), acc, ok)
+
+def ran(~X: Data, ~Y: Data, ~act: X -> U32 -> Bool -> C.KindOfMan -> Y -> Y, +ctx: X, +t: F.Four, +acc: Y) ->
+    {run(~X, ~Y, ~act, ctx, t, acc) == Safety.run(~X, ~Y, ~act, ctx, F.as4(t), acc) : Y}:
+  +d = F.gap(~F.Three, t)
+  %F.same_gap(~F.Three, ~F.as3, t) :
+    {run(~X, ~Y, ~act, ctx, t, acc) == Safety.walk(~X, ~Y, ~act, ctx, F.as4(t), Nat.sub(64n, _), S.offset(Nat.min(64n, _), 0), acc) : Y}
+  stepped(~X, ~Y, ~act, ~F.Three, ~F.as3, ~(+x => b => j => p => v => scan3(~X, ~Y, ~act, x, b, j, p, v)), ctx, t, Nat.sub(64n, d), S.offset(Nat.min(64n, d), 0), acc, +a => +i => +s => +u =>
+    scanned(~X, ~Y, ~act, ~F.Slot<F.Slot<Nat>>, ~F.as2, ~(+x => b => j => p => v => scan2(~X, ~Y, ~act, x, b, j, p, v)), ctx, a, i, s, u, +c => +l => +q => +w =>
+      scanned(~X, ~Y, ~act, ~F.Slot<Nat>, ~F.as1, ~(+x => b => j => p => v => scan1(~X, ~Y, ~act, x, b, j, p, v)), ctx, c, l, q, w, +e => +m => +r => +y =>
+        scanned(~X, ~Y, ~act, ~Nat, ~F.as0, ~(+x => b => j => p => v => scan0(~X, ~Y, x, b, j, p, v)), ctx, e, m, r, y, +f => +h => +z => +g => {==}))))
+
+def visit(~X: Data, ~act: X -> U32 -> Bool -> C.KindOfMan -> Bool -> Bool, ctx: X, +t: F.Four, acc: Bool) -> Bool:
+  run(~X, ~Bool, ~act, ctx, t, acc)
 
 def visited(~X: Data, ~act: X -> U32 -> Bool -> C.KindOfMan -> Bool -> Bool, +ctx: X, +t: F.Four, +acc: Bool) ->
     {visit(~X, ~act, ctx, t, acc) == Safety.visit(~X, ~act, ctx, F.as4(t), acc) : Bool}:
-  +d = F.gap(~F.Three, t)
-  %F.same_gap(~F.Three, ~F.as3, t) :
-    {visit(~X, ~act, ctx, t, acc) == Safety.scan(~X, ~act, ctx, F.as4(t), Nat.sub(64n, _), S.offset(Nat.min(64n, _), 0), acc) : Bool}
-  stepped(~X, ~act, ~F.Three, ~F.as3, ~(+x => b => j => p => v => scan3(~X, ~act, x, b, j, p, v)), ctx, t, Nat.sub(64n, d), S.offset(Nat.min(64n, d), 0), acc, +a => +i => +s => +u =>
-    scanned(~X, ~act, ~F.Slot<F.Slot<Nat>>, ~F.as2, ~(+x => b => j => p => v => scan2(~X, ~act, x, b, j, p, v)), ctx, a, i, s, u, +c => +l => +q => +w =>
-      scanned(~X, ~act, ~F.Slot<Nat>, ~F.as1, ~(+x => b => j => p => v => scan1(~X, ~act, x, b, j, p, v)), ctx, c, l, q, w, +e => +m => +r => +y =>
-        scanned(~X, ~act, ~Nat, ~F.as0, ~(+x => b => j => p => v => scan0(~X, x, b, j, p, v)), ctx, e, m, r, y, +f => +h => +z => +g => {==}))))
+  ran(~X, ~Bool, ~act, ctx, t, acc)
 
 def agree(~X: Data, ~Y: Data, ~f: X -> U32 -> Bool -> C.KindOfMan -> Bool -> Bool, ~g: Y -> U32 -> Bool -> C.KindOfMan -> Bool -> Bool,
           ~map: X -> Y, ~eq: @+x:X -> @+a:U32 -> @+w:Bool -> @+k:C.KindOfMan -> @+v:Bool -> {f(x, a, w, k, v) == g(map(x), a, w, k, v) : Bool},

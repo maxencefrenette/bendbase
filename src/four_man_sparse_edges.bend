@@ -1,4 +1,6 @@
 import Base
+import ./fixed_move.bend as H
+import ../laws/laws.bend as L
 import ./previous_mover.bend as PreviousMover
 import ./pending_edges.bend as J
 import ./sparse_index.bend as X
@@ -93,8 +95,11 @@ def enabled_exact(+s: D.Layout, +k: A.Key) -> {enabled(s, k) == D.enabled(s, k) 
     {_ == D.gate(D.candidates(s, k), u => D.allowed(P.expand(position(s, k)))) : Bool}
   usable_exact(D.candidates(s, k), u => position(s, k))
 
+def read(+c: Lower.Cache, +r: J.Reset) -> L.WDL:
+  Lower.sparse(c, P.position(r))
+
 def finished(cache: Lower.Cache, xs: J.Pending) -> D.Edges:
-  J.finish(~Lower.Cache, ~Lower.sparse, cache, xs)
+  J.finish(~Lower.Cache, ~read, cache, xs)
 
 def allowed(+on: Bool, +p: P.Position) ->
     {on && inside(p) == D.gate(on, u => D.inside(P.expand(p))) : Bool}:
@@ -120,7 +125,7 @@ def indexed_base(+s: D.Layout, +q: P.Child, +k: A.Key, +a: A.Key, +cache: Lower.
     {v == D.quiet(P.expand(P.position(q)), k, _, X.equal(P.position(q), p), t) : D.Edges}
   %Check.equal_exact(q, b) :
     {v == D.quiet(P.expand(P.position(q)), k, Check.usable(~W.single, D.candidates(s, a), b), _, t) : D.Edges}
-  J.quiet_exact(~Lower.Cache, ~Lower.sparse, cache, q, k, Check.usable(~W.single, D.candidates(s, a), b), Check.equal(q, b), rest)
+  J.quiet_exact(~Lower.Cache, ~read, cache, q, k, Check.usable(~W.single, D.candidates(s, a), b), Check.equal(q, b), rest)
 
 def indexed_exact(+s: D.Layout, +q: P.Child, +k: A.Key, +a: A.Key, +cache: Lower.Cache, +rest: J.Pending,
     ok: {PreviousMover.child(q) == True{} : Bool}) ->
@@ -141,71 +146,99 @@ def weight_exact(+p: P.Position) -> {weight(p) == W.pieces(G.clocked(P.expand(p)
   match p:
     case P.Pos{+b, _, _, _, _}: I.weight_exact(b)
 
-def capture(small: Bool, p: P.Position, rest: J.Pending) -> J.Pending:
+def count(p: P.Child) -> Nat:
+  match p:
+    case P.Child{H.Inline{b},_,_,_,_}: Check.weight(b)
+    case P.Child{H.General{t},_,_,_,_}: I.weight(t)
+
+def counted(+p: P.Child) -> {count(p) == weight(P.position(p)) : Nat}:
+  match p:
+    case P.Child{H.Inline{+b},_,_,_,_}: Check.weight_exact(b)
+    case P.Child{H.General{_},_,_,_,_}: {==}
+
+def capture(small: Bool, p: P.Child, rest: J.Pending) -> J.Pending:
   match small:
     case True{}: D.Fixed{p, rest}
-    case False{}: D.Other{p, True{}, rest}
+    case False{}: D.Other{P.position(p), True{}, rest}
 
-def captured(+small: Bool, +cache: Lower.Cache, +p: P.Position, +rest: J.Pending) ->
-    {finished(cache, capture(small, p, rest)) == D.capture(cache, P.expand(p), small, finished(cache, rest)) : D.Edges}:
+def captured(+small: Bool, +cache: Lower.Cache, +p: P.Child, +rest: J.Pending) ->
+    {finished(cache, capture(small, p, rest)) == D.capture(cache, P.expand(P.position(p)), small, finished(cache, rest)) : D.Edges}:
   match small:
     case True{}:
-      %Lower.sparse_exact(cache, p) : {finished(cache, capture(small, p, rest)) == D.Fixed{_, finished(cache, rest)} : D.Edges}
+      %Lower.sparse_exact(cache, P.position(p)) : {finished(cache, capture(small, p, rest)) == D.Fixed{_, finished(cache, rest)} : D.Edges}
       {==}
     case False{}: {==}
 
-def edge(+s: D.Layout, row: P.Row, rest: J.Pending) -> J.Pending:
+type Source is Data:
+  Source{layout: D.Layout, raw: U32}
+
+def route(quick: Bool, s: D.Layout, old: U32, m: C.Move, p: P.Child) -> A.Key:
+  match quick:
+    case True{}: D.hint(s,old,m)
+    case False{}: child_key(s,p)
+
+def proposed(+s: D.Layout, +old: U32, m: C.Move, p: P.Child) -> A.Key:
+  route(D.plain(s,old),s,old,m,p)
+
+def routed(+quick: Bool, +s: D.Layout, +old: U32, +m: C.Move, +p: P.Child) ->
+    {route(quick,s,old,m,p) == D.route(quick,s,old,m,P.expand(P.position(p))) : A.Key}:
+  match quick:
+    case True{}: {==}
+    case False{}: child_exact(s,p)
+
+def edge(+s: D.Layout, +old: U32, row: P.Row, rest: J.Pending) -> J.Pending:
   match row:
-    case P.Played{_, +child, False{}}:
-      +k = child_key(s, child)
+    case P.Played{+m, +child, False{}}:
+      +k = proposed(s, old, m, child)
       indexed(s, child, k, D.slot_address(s, k), rest)
     case P.Played{_, +child, True{}}:
-      +q = P.position(child)
-      capture(W.single(weight(q)), q, rest)
+      capture(W.single(count(child)), child, rest)
 
-def step(s: D.Layout, row: P.Row, rest: J.Pending) -> J.Pending:
-  edge(s, row, rest)
+def step(x: Source, row: P.Row, rest: J.Pending) -> J.Pending:
+  match x:
+    case Source{s,old}: edge(s, old, row, rest)
 
-def pending(s: D.Layout, xs: P.Rows) -> J.Pending:
-  P.fold(~D.Layout, ~J.Pending, ~step, s, xs, D.End{})
+def pending(s: D.Layout, old: U32, xs: P.Rows) -> J.Pending:
+  P.fold(~Source, ~J.Pending, ~step, Source{s,old}, xs, D.End{})
 
-def nonempty(+small: Bool, +p: P.Position, +rest: J.Pending) -> {J.empty(capture(small, p, rest)) == False{} : Bool}:
+def nonempty(+small: Bool, +p: P.Child, +rest: J.Pending) -> {J.empty(capture(small, p, rest)) == False{} : Bool}:
   match small:
     case True{}: {==}
     case False{}: {==}
 
-def empty_exact(+s: D.Layout, +xs: P.Rows) -> {J.empty(pending(s, xs)) == P.no_moves(xs) : Bool}:
+def empty_exact(+s: D.Layout, +old: U32, +xs: P.Rows) -> {J.empty(pending(s, old, xs)) == P.no_moves(xs) : Bool}:
   match xs:
     case Nil{}: {==}
-    case P.Played{_, +child, True{}} <> +rest:
-      +q = P.position(child)
-      nonempty(W.single(weight(q)), q, pending(s, rest))
-    case P.Played{_, +child, False{}} <> +rest:
-      +k = child_key(s, child)
+    case P.Played{+m, +child, True{}} <> +rest:
+      nonempty(W.single(count(child)), child, pending(s, old, rest))
+    case P.Played{+m, +child, False{}} <> +rest:
+      +k = proposed(s, old, m, child)
       +a = D.slot_address(s, k)
       +p = target(s, a)
-      J.played(child, k, Check.usable(~W.single, D.candidates(s, a), p), Check.equal(child, p), pending(s, rest))
+      J.played(child, k, Check.usable(~W.single, D.candidates(s, a), p), Check.equal(child, p), pending(s, old, rest))
 
-def edges(+s: D.Layout, cache: Lower.Cache, xs: P.Rows) -> D.Edges: finished(cache, pending(s, xs))
+def edges(+s: D.Layout, +old: U32, cache: Lower.Cache, xs: P.Rows) -> D.Edges: finished(cache, pending(s, old, xs))
 
-def exact(+s: D.Layout, +cache: Lower.Cache, +xs: P.Rows, safe: PreviousMover.All(xs)) -> {edges(s, cache, xs) == D.edges(s, cache, P.dense(xs)) : D.Edges}:
+def exact(+s: D.Layout, +old: U32, +cache: Lower.Cache, +xs: P.Rows, safe: PreviousMover.All(xs)) -> {edges(s, old, cache, xs) == D.edges(s, old, cache, P.dense(xs)) : D.Edges}:
   match xs:
     case Nil{}: {==}
-    case P.Played{_, +child, True{}} <> +rest:
+    case P.Played{+m, +child, True{}} <> +rest:
       (_, good) = safe
       +q = P.position(child)
       +p = P.expand(q)
-      %weight_exact(q) : {edges(s, cache, xs) == D.capture(cache, p, W.single(_), D.edges(s, cache, P.dense(rest))) : D.Edges}
-      %exact(s, cache, rest, good) : {edges(s, cache, xs) == D.capture(cache, p, W.single(weight(q)), _) : D.Edges}
-      captured(W.single(weight(q)), cache, q, pending(s, rest))
-    case P.Played{_, +child, False{}} <> +rest:
+      %weight_exact(q) : {edges(s, old, cache, xs) == D.capture(cache, p, W.single(_), D.edges(s, old, cache, P.dense(rest))) : D.Edges}
+      %exact(s, old, cache, rest, good) : {edges(s, old, cache, xs) == D.capture(cache, p, W.single(weight(q)), _) : D.Edges}
+      %counted(child) :
+        {edges(s, old, cache, xs) == D.capture(cache, p, W.single(_), finished(cache,pending(s, old, rest))) : D.Edges}
+      captured(W.single(count(child)), cache, child, pending(s, old, rest))
+    case P.Played{+m, +child, False{}} <> +rest:
       (ok, good) = safe
       +q = P.position(child)
       +p = P.expand(q)
-      +k = child_key(s, child)
+      +k = proposed(s, old, m, child)
       +a = D.address(s, k)
-      +t = edges(s, cache, rest)
-      %child_exact(s, child) : {edges(s, cache, xs) == D.quiet(p, _, D.enabled(s, D.address(s, _)), Three.same_position(G.clocked(p, 0n), D.position(s, D.address(s, _), 0n)), D.edges(s, cache, P.dense(rest))) : D.Edges}
-      %exact(s, cache, rest, good) : {edges(s, cache, xs) == D.quiet(p, k, D.enabled(s, a), Three.same_position(G.clocked(p, 0n), D.position(s, a, 0n)), _) : D.Edges}
-      %D.addressed(s, k) : {edges(s, cache, xs) == D.quiet(p, k, D.enabled(s, _), Three.same_position(G.clocked(p, 0n), D.position(s, _, 0n)), t) : D.Edges}
-      indexed_exact(s, child, k, D.slot_address(s, k), cache, pending(s, rest), ok)
+      +t = edges(s, old, cache, rest)
+      %routed(D.plain(s,old),s,old,m,child) : {edges(s, old, cache, xs) == D.quiet(p, _, D.enabled(s, D.address(s, _)), Three.same_position(G.clocked(p, 0n), D.position(s, D.address(s, _), 0n)), D.edges(s, old, cache, P.dense(rest))) : D.Edges}
+      %exact(s, old, cache, rest, good) : {edges(s, old, cache, xs) == D.quiet(p, k, D.enabled(s, a), Three.same_position(G.clocked(p, 0n), D.position(s, a, 0n)), _) : D.Edges}
+      %D.addressed(s, k) : {edges(s, old, cache, xs) == D.quiet(p, k, D.enabled(s, _), Three.same_position(G.clocked(p, 0n), D.position(s, _, 0n)), t) : D.Edges}
+      indexed_exact(s, child, k, D.slot_address(s, k), cache, pending(s, old, rest), ok)

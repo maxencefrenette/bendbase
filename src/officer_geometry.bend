@@ -40,7 +40,7 @@ def second(+f: U32, +r: Bool, +p: M.Pairing, +w: Nat) ->
     case True{} M.Together{_, +b}: B.painted(f, r, C.Man{False{}, M.kind(b)}, officer(f, r, False{}, b))
     case True{} M.Apart{_, +b}: B.painted(f, r, C.Man{True{}, M.kind(b)}, officer(f, r, True{}, b))
 
-def equal(+x: M.Piece, +y: M.Piece, yes: {I.same(M.kind(x), M.kind(y)) == True{} : Bool}) ->
+def equal(+x: M.Piece, +y: M.Piece, yes: {U32.is_eq(M.piece_id(x), M.piece_id(y)) == True{} : Bool}) ->
     {M.kind(x) == M.kind(y) : C.KindOfMan}:
   match x y:
     case M.Queen{} M.Queen{}: {==}

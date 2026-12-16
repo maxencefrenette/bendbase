@@ -15,6 +15,12 @@ type Ranks is Data:
   Branch{l: Ranks, r: Ranks}
   Quad{a: Ranks, b: Ranks, c: Ranks, d: Ranks}
 
+# A proposed immediate win is worth checking for a single winning reset.
+def immediate(t: Ranks) -> Bool:
+  match t:
+    case Rank{v}: Q.equal(v, P.WinIn{0n})
+    case _: False{}
+
 def merge(eq: Bool, a: P.Profile, b: P.Profile) -> Ranks:
   match eq:
     case True{}: Rank{a}

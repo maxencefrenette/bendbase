@@ -6,9 +6,10 @@ The [laws](laws/laws.bend) specify what each lookup must return for positions wi
 
 ## Benchmark
 
-[Full WDL tablebase generation through four men](benchmarks/README.md) on an Apple M3 Pro with eight threads.
+[Full WDL tablebase generation through four men](benchmarks/README.md) on an Apple M3 Pro with 11 threads.
 
-| Generator | Wall time | Peak memory (RSS) |
+| Generator | Median wall time | Peak memory (RSS) |
 | --- | ---: | ---: |
-| Bendbase | 2m 27.48s | 3.36 GiB |
-| Syzygy | 18.295s | 94.4 MiB |
+| Bendbase (in memory) | 6.14 s | 88.8 MiB |
+| Syzygy (Rosetta 2) | 15.03 s | 105.9 MiB |
+| Syzygy (local ARM port) | 12.65 s | 134.4 MiB |

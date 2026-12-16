@@ -191,9 +191,13 @@ def reserve(+k: U32, r: U32) -> U32:
       +other = C.choose(U32.is_lt(bits, 4), Four.square(k, 7n), Four.square(k, 1n))
       U32.or(U32.and(k, 1), U32.or(U32.shln(bits, 1n), U32.or(U32.shln(bits, 7n), U32.shln(other, 13n))))
 
+# The four castling codes occupy otherwise impossible king pairs.
 def reserved(+k: U32) -> U32:
   +w = Four.square(k, 1n)
-  C.choose(U32.is_eq(w, Four.square(k, 7n)) && (U32.is_eq(w, 1) || U32.is_eq(w, 2) || U32.is_eq(w, 4) || U32.is_eq(w, 8)), w, 0)
+  # Each right occupies one of the low four bits. The zero tag also
+  # yields zero, so it needs no separate test.
+  single = U32.is_zero(U32.and(w,U32.sub(w,1))) && U32.is_lt(w,16)
+  C.choose(U32.is_eq(w,Four.square(k,7n)) && single,w,0)
 
 def restore(+k: U32, r: U32) -> U32:
   match r:

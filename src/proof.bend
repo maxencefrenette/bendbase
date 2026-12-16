@@ -1,5 +1,6 @@
 # Link the material-specific generators and prove the common WDL laws.
 import Base
+import ./wave_single.bend as One
 import ../laws/move_rules.bend as C
 import ../laws/laws.bend as Laws
 import ../laws/material.bend as Material
@@ -210,7 +211,7 @@ def generate(+castling: Bool, +material: A.Family) -> Tablebase:
   +three = Castle.width(castling, 20n)
   +four = {25n : Nat}
   +lower = capture_width(material, three)
-  build(four, Layers.generate(three, 100n, 0n), FT.generate(four, lower), PT.generate(castling, Castle.width(castling, 19n), four, lower), material)
+  build(four, One.generate(three), FT.generate(four, lower), PT.generate(castling, Castle.width(castling, 19n), four, lower), material)
 
 def generate_grouped(make: @+c:M.Class -> PC.Book, material: M.Class, supported: Bool) -> Tablebase:
   match supported:
@@ -646,7 +647,7 @@ def generated_correct(+castling: Bool, +family: A.Family, +p: C.Position, root: 
   +four = {25n : Nat}
   +pawn = Castle.width(castling, 19n)
   +lower = capture_width(family, three)
-  table_correct(four, Layers.generate(three, 100n, 0n), FT.generate(four, lower), PT.generate(castling, pawn, four, lower),
+  table_correct(four, One.generate(three), FT.generate(four, lower), PT.generate(castling, pawn, four, lower),
     family, p, root, QT.correct(three), FT.correct(four, lower), PT.correct(castling, pawn, four, lower))
 
 def checked_material(+castling: Bool, +material: M.Class, +p: C.Position, +supported: {Family.small_size(M.piece_count(material)) == True{} : Bool},
